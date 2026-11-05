@@ -232,114 +232,19 @@ export { validHoldemIn, validHoldemOut };
 export { validIliacIn, validIliacOut };
 export { validGambitIn, validGambitOut };
 
-/** WORLD5: the instant the online world stood at the classic game start - 2026-09-14T00:00:00Z. */
-export const ONLINE_EPOCH_MS = Date.UTC(2026, 8, 14, 0, 0, 0);
-/** WORLD5: DaggerfallDateTime.classicGameStartTime in classic minutes (gameDate.js CLASSIC_GAME_START_TIME - pinned equal). */
-export const ONLINE_EPOCH_MINUTES = 523530;
-/** WORLD5: classic minutes per real millisecond at TimeScale 12 (worldTick.js CLASSIC_MINUTES_PER_SECOND / 1000 - pinned equal). */
-export const ONLINE_MINUTES_PER_MS = 12 / 60 / 1000;
-/** WORLD5: the online world's clock, classic minutes, for a wall-clock instant (ms). One home for every client. */
-export const sharedClassicMinutes = (nowMs) => ONLINE_EPOCH_MINUTES + (nowMs - ONLINE_EPOCH_MS) * ONLINE_MINUTES_PER_MS;
-/** OL3: the inverse - the relay-clock millisecond at which the shared world reads a classic minute (a room's expiry, a loan's due date, as real time). */
-export const wallMsForClassicMinutes = (classicMinutes) => ONLINE_EPOCH_MS + (classicMinutes - ONLINE_EPOCH_MINUTES) / ONLINE_MINUTES_PER_MS;
+// DFO-77 (WIRE-SPLIT): the shared clock, pose/hello rate bounds, look-equip shape and pose geometry bounds
+// moved verbatim to src/net/wire/ - each a cohesive leaf with no dependency on another wire schema or
+// validator. Imported (for this file's own later use of the names) and re-exported (so every existing
+// `import {...} from '.../net/wire.js'` path and name stays exactly as it was).
+import { ONLINE_EPOCH_MS, ONLINE_EPOCH_MINUTES, ONLINE_MINUTES_PER_MS, sharedClassicMinutes, wallMsForClassicMinutes } from './wire/sharedClock.js';
+export { ONLINE_EPOCH_MS, ONLINE_EPOCH_MINUTES, ONLINE_MINUTES_PER_MS, sharedClassicMinutes, wallMsForClassicMinutes };
+import { WORLD_CELL, RANGE_PIXELS, POSE_HZ_MAX, HELLO_HZ_MAX, GATE_HELLO_HZ_MAX, SOCKETS_MAX, HELLO_WAIT_MS, ROSTER_MAX, DROP_STRIKES_MAX, MAX_FRAME_BYTES } from './wire/poseRateBounds.js';
+export { WORLD_CELL, RANGE_PIXELS, POSE_HZ_MAX, HELLO_HZ_MAX, GATE_HELLO_HZ_MAX, SOCKETS_MAX, HELLO_WAIT_MS, ROSTER_MAX, DROP_STRIKES_MAX, MAX_FRAME_BYTES };
+import { MAX_LOOK_ITEMS, LOOK_ITEM_FIELDS, LOOK_GROUPS, LOOK_GLOW_RE, LOOK_GLOW_SLOTS, lookGlowOk, WORN_PIECES_MAX, NAME_MAX } from './wire/lookConstants.js';
+export { MAX_LOOK_ITEMS, LOOK_ITEM_FIELDS, LOOK_GROUPS, LOOK_GLOW_RE, LOOK_GLOW_SLOTS, lookGlowOk, WORN_PIECES_MAX, NAME_MAX };
+import { POSE_STRIKES, POSE_CAST_RANGES, POSE_CAST_ELEMENTS, PIXEL_UNITS, WORLD_PIXEL_BOUND, worldPixelOk, WORLD_WIDE_RELAY_MIN, relaySupportsWorldWide, POSE_BOUND, POSE_Y_BOUND, POSE_TS_MOD, poseTsDiff } from './wire/poseGeometryBounds.js';
+export { POSE_STRIKES, POSE_CAST_RANGES, POSE_CAST_ELEMENTS, PIXEL_UNITS, WORLD_PIXEL_BOUND, worldPixelOk, WORLD_WIDE_RELAY_MIN, relaySupportsWorldWide, POSE_BOUND, POSE_Y_BOUND, POSE_TS_MOD, poseTsDiff };
 
-/** The streaming world's shard: a square of map pixels. */
-export const WORLD_CELL = 16;
-/** How far, in map pixels, a pose travels inside a world cell. */
-export const RANGE_PIXELS = 3;
-/** The most poses a client may send per second; the rest are dropped. */
-export const POSE_HZ_MAX = 20;
-/** The most hellos a ROOM admits per second (AUDIT ONLINE A6: a reconnect storm is 2N frames a cycle for everyone). */
-export const HELLO_HZ_MAX = 10;
-/** GATE-DOOR (2026-10-18; bible/11-Multiplayer/Scale-Arc.md THE PLAN PAST 1,000, GATE-DOOR): THE HELLOS A GATE'S COURT
- *  ADMITS A SECOND - a court and its copies, its whole crowd at the door in the seconds the gate opens. At HELLO_HZ_MAX a
- *  court let 256 players arriving within five seconds in over 28 (636 busy refusals, the median player in at 11.9 s), and a
- *  player whose court said nothing for COURT_SILENT_MS was cast out of it; at this rate the same crowd is in within its
- *  arrival (none refused), 1,024 arriving over twenty seconds refused 61 times (the client's own retry ladder at the court's
- *  rate, twenty seeds). A hello costs a court some 1.4 ms at 256 sockets (the real Room on the pins' fake), so a door this
- *  deep spends some 70 ms of the court's second while the crowd comes in - and nothing once it has. Burst the same: a
- *  court's opening is a burst. Still spent before the token is read (SCALE5a: a busy refusal leaves it unspent). */
-export const GATE_HELLO_HZ_MAX = 48;
-/** The most sockets one room holds; past it the upgrade is refused. */
-export const SOCKETS_MAX = 256;
-/** AUDIT WB A1: how long a socket may stand open without its hello before a full room takes its seat back. A client
- *  says hello the moment it opens; ten seconds is a slow network, not a player. */
-export const HELLO_WAIT_MS = 10_000;
-/** The most peers a welcome carries: the nearest, in a world cell (AUDIT ONLINE A5). */
-export const ROSTER_MAX = 64;
-/** Over-rate poses dropped in a row before the socket is closed (AUDIT ONLINE A8: ungated ingress is a bill). */
-export const DROP_STRIKES_MAX = 200;
-/** The largest frame the room reads (UTF-16 units); bigger ones close the socket. */
-export const MAX_FRAME_BYTES = 16 * 1024;
-/** The most equipped items a look may carry (DFU's equip table has 27 slots). */
-export const MAX_LOOK_ITEMS = 27;
-/** The fields of an equipped item the doll art reads - all a look carries per item. */
-export const LOOK_ITEM_FIELDS = Object.freeze(['templateIndex', 'group', 'material', 'dye', 'variant', 'equipSlot']);
-/** The item groups the doll art knows; anything else draws nothing and is dropped. */
-export const LOOK_GROUPS = Object.freeze(['MensClothing', 'WomensClothing', 'Armor', 'Weapons', 'Jewellery']);
-/** WEAPON-GLOW1 (bible/05-Combat/Weapon-Glow.md): a held weapon's glow on the look - its look and level, `fire2`,
- *  `arcane2` (systems/weaponGlow.js glowWord) - so a peer's Morrowind body draws the weapon as its owner sees it: the
- *  affixes that decide it never travel. A weapon's alone, OMITTED when none (`class`'s law: an item without it keeps
- *  the bytes it always had); anything else is dropped, never the item. */
-export const LOOK_GLOW_RE = /^(?:(?:fire|frost|shock)[123]|arcane2|brand2|edge2|gilded2)$/;   // AUDIT WEAPON-GLOW NET-4: the words a client can say (thirteen) - the arcane look has one strength; ARMORY: and the Aura Armory's two weapon pieces, one each; GILDED-GLOW: and the Gilded rung's crimson, one
-/** AUDIT WEAPON-GLOW NET-4: the slots a glowing weapon is said in - the hands (the equip table's RightHand and LeftHand,
- *  the siege referee's own pair); a weapon anywhere else is in no hand. */
-export const LOOK_GLOW_SLOTS = SIEGE_HAND_SLOTS;
-/** Whether an item as the look carries it may say a glow - a weapon, in a hand, its word one LOOK_GLOW_RE takes. */
-export const lookGlowOk = (it) => it?.group === 'Weapons' && LOOK_GLOW_SLOTS.includes(it.equipSlot) && typeof it.glow === 'string' && LOOK_GLOW_RE.test(it.glow);
-/** AUDIT MW-NPC II K2: a foe record's worn kit (`lw`) - a piece a slot of the equip table's 27 at most. */
-export const WORN_PIECES_MAX = 27;
-/** A display name's bounds. */
-export const NAME_MAX = 24;
-/** A swing's kind on the wire: DFU's WeaponStates order (combat/fpsWeapon.js STATE_INDEX), the pose's `as` an index into it (MAC7 #1). */
-export const POSE_STRIKES = Object.freeze(['Idle', 'StrikeDown', 'StrikeDownLeft', 'StrikeLeft', 'StrikeRight', 'StrikeDownRight', 'StrikeUp']);
-/** A cast's range on the wire: DFU's TargetTypes order (systems/spellcast.js TARGET_TYPES), the pose's `cr` an index into it (MAC7 #2). */
-export const POSE_CAST_RANGES = 5;
-/** SPELLFX1: a cast's element on the wire - the classic element index (fire, frost, poison, shock, magic), the pose's `ce`. */
-export const POSE_CAST_ELEMENTS = 5;
-/** World units per map pixel in the frame the streaming world's poses
- *  travel in: MapsFile's (world/streamingWorld.js NATIVE_PIXEL). */
-export const PIXEL_UNITS = 32768;
-/** TV-BEYOND (2026-10-09, the field: "if i bug the game outside of the bay i can become invisible to everyone and
- *  everyone becomes invisible to me" - "i relogged and im still invisible"): THE WORLD'S EDGE ON THE WIRE. TAMRIEL2
- *  streams the land past the Bay (world/tamriel/tamrielFrame.js: the continent's 6000 x 3750 frame, the Bay's corner 862 x 975
- *  into it at the authored fit, 16-21 pixels a picture unit as TAMRIEL3 reads the picture), and the wire's laws held
- *  the Bay: a pose past 1024 pixels refused (the relay closed the socket - every peer gone, and a relog stood there
- *  again), a cell west or north of the Bay no cell (a room no one's halo reached, and none reached out of it), a
- *  traveller's mark and a party pose west or north of it never sent. A map pixel the wire carries lies within
- *  WORLD_PIXEL_BOUND of the Bay's corner, either way, on both axes - every fit's frame inside it. A fixed bound: the
- *  fit is read off the player's own picture, and the relay knows no picture. */
-export const WORLD_PIXEL_BOUND = 8192;
-/** TV-BEYOND: a map pixel of the world - a whole number within WORLD_PIXEL_BOUND, either side of the Bay's corner. */
-export const worldPixelOk = (v) => Number.isInteger(v) && Math.abs(v) < WORLD_PIXEL_BOUND;
-/** AUDIT TESA II Z2 (bible/03-World/World-Wide.md, "Folded into TESA"): THE WORLD-WIDE RELAY - the first relay that reads
- *  the world past the Bay on the wire: a gate's lanes (GATE_LANES_RELAY_MIN), a province's channels
- *  (PROVINCE_REGIONS_RELAY_MIN), a hall of Cyrodiil's (WDUN_WORLD_RELAY_MIN) and a spawn grant's world pixel
- *  (net/grantLaw.js GRANT_WORLD_RELAY_MIN). They shipped in one relay, so they are ONE number, and it moves with that
- *  relay's row when a merge renumbers it: test/net/audittesa2z_worldwide.test.js holds it to the row of
- *  test/net/relayversion.test.js that names WORLD-WIDE, and refuses the row below it at every gate. Four literals at 256
- *  outlived the merge that took the relay to world260, and passed main's world256-world259 - none of which reads a
- *  pixel past the Bay. */
-export const WORLD_WIDE_RELAY_MIN = 276;   // world276 (the eighth merge of main into #1184, 2026-10-28: past main's world275, SD-PARTY, already live); world275 (the seventh merge of main into #1184, 2026-10-28: past main's world274, LADDER-CUT); world274 (the fourth merge of main into #1184, 2026-10-27: past main's world272 and world273); world272 (the third merge of main into #1184, 2026-10-27: past MASTER-THREE's world271, main's); world271 (the second merge of main into #1184, 2026-10-27: past CHAT-POST's world270, main's); world270 (the merge of main into TESA, 2026-10-27: #1184's world269 folded into its world270 past BOW-TOPS's world269, main's); the merge of main past THE FOLD's world260 to NIRNROOT-SAGE's world268 (none reads a pixel past the Bay): the release's own number
-/** AUDIT TESA II Z2: does relay `v` ('world<N>') read the world past the Bay - the one test the four gates ask. */
-export const relaySupportsWorldWide = (v) => { const m = /^world(\d+)$/.exec(typeof v === 'string' ? v : ''); return !!m && Number(m[1]) >= WORLD_WIDE_RELAY_MIN; };
-/** The world's pixels in the pose's units: a pose's x and z lie within this, either way (AUDIT ONLINE B2/E2: the first
- *  bound, 1e7, refused most of the Bay - the classic start included - and the relay closed every mover; TV-BEYOND: the
- *  second, 1024 pixels, refused the land past the Bay the same way). */
-export const POSE_BOUND = WORLD_PIXEL_BOUND * PIXEL_UNITS;
-/** A pose's height bound, the scene's own units. */
-export const POSE_Y_BOUND = 1e5;
-/** SCALE2b (2026-10-04, NET-SMOOTH's second half - Mac: "I definitely want to do all these changes in full"): A POSE'S
- *  SEND TIME, `ts` - the sender's wall clock in ms when it said the pose, modulo POSE_TS_MOD (4.6 hours), never less
- *  than one past the last it said (net/online.js `_stampTs`). One field does two jobs a receiver could only guess at:
- *  it ORDERS the copies one pose sends down the cell's socket and every halo's (the newest wins whichever room brings
- *  it, an older copy moves nothing), and it SPACES a peer's waypoints by the time the sender really kept between them
- *  rather than the time the network delivered them. Wall clock, so it runs on across a reload (a new page's poses are
- *  never older than the last page's). OMITTED by a client before it (validLook's `class` law), and a receiver reads
- *  its absence as it always did. */
-export const POSE_TS_MOD = 2 ** 24;
-/** SCALE2b: `a - b` for two pose times, wrapped into (-POSE_TS_MOD / 2, POSE_TS_MOD / 2] - positive when `a` is newer. */
-export const poseTsDiff = (a, b) => { const d = ((((a - b) % POSE_TS_MOD) + POSE_TS_MOD) % POSE_TS_MOD); return d > POSE_TS_MOD / 2 ? d - POSE_TS_MOD : d; };
 /** The relay's close codes with a meaning of their own. */
 export const CLOSE_REPLACED = 4000;   // another socket said hello with this id and its secret
 export const CLOSE_POLICY = 1008;     // a frame the relay refused; it said why in an error frame first
@@ -1710,7 +1615,7 @@ export const KEEPALIVE_FAN_MS = HEARTBEAT_MS / 2;
  *  is deployed by CI and the relay by hand, so a skew between them is the ordinary state of a release day, and until
  *  now nothing on either end could see it. */
 // Integrated Arena spectator visibility with staff teleport, stable boat identity and private ownership; deploy relay before clients.
-export const RELAY_VERSION = 'world303';   // world303: the live event word `newera` joins LIVE_EVENTS (LIVE_EVENT_RELAY_MIN.newera); an older relay closes a socket that stages it, so deploy the relay before the site. Carried: the ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`; and from world297 (STOREFRONT) a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay.
+export const RELAY_VERSION = 'world304';   // world304 (DFO-77 WIRE-SPLIT, 2026-11-05, NOT YET DEPLOYED): src/net/wire/sharedClock.js, poseRateBounds.js, lookConstants.js and poseGeometryBounds.js JOIN THE BUNDLE - the shared clock, pose/hello rate bounds, look-equip shape and pose/geometry bounds moved out of this file's own text into their own leaf modules, re-exported here so every import path and export name is unchanged; wire.js imports all four where the extracted code used to stand (after this file's own siegeRef.js/instanceRoom.js imports, so neither of those re-walks). No field, bound or behavior changed - mechanical extraction alone. Carried forward unchanged: world303's live event word `newera` joins LIVE_EVENTS (LIVE_EVENT_RELAY_MIN.newera); an older relay closes a socket that stages it, so deploy the relay before the site. Carried: the ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`; and from world297 (STOREFRONT) a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay.
 // world302: LEGIBLE (2026-10-31, world295, world298 then world299 on its branch, renumbered past main's world295-world301 at the merges; bible/01-Overview/Readability-Arc.md LEGIBLE 3 and LEGIBLE 4; NOT YET DEPLOYED): the relay's files formatted by the one formatter (tools/format.mjs) and net/eliteGates/egFragLaw.js's comma sequence written as two statements - the same behaviour, new bytes (tools/sameProgram.mjs proves every formatted file the same program); world297 STOREFRONT's law is unchanged. Carried from world299 (DRAGON-CELL): its ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`. Carried from world297 (STOREFRONT): a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay (bible/06-Systems/Storefront.md section 10).
 // world301: CACHE-SPREAD (2026-10-31, world300 on its branch, renumbered past EG-MIGHT's world300 at the merge of main; Mac: "no daily cap ... value finds from 5 to 10"; bible/06-Systems/Aurum.md section 3a): net/aurumCacheLaw.js, in the bundle through net/cacheProof.js - a cache gives 5 to 10 Aurum by its hash and the law holds no day's bound. The relay's own words are unchanged: the welcome's `cp` as world299 signs it. Deploy the relay, then the service (acct235), then clients. EG-MIGHT's note (world300, below) stands.
 // world300: EG-MIGHT (2026-10-31, world298 then world299 on its branch, renumbered past LITANY-STAND's world298 and DRAGON-CELL's world299 at the merges of main; the owner: "Address DMG cap in Elite Breach"; bible/11-Multiplayer/Elite-Gates.md section 21.1): a breach member's token's kit might (`mg`, net/mightLaw.js) rides its socket and its admission (net/eliteGates/egMight.js egTokenAtt - it joins the bundle with net/mightLaw.js), its purse grown by it and its share of a body's health by its root; AUDIT POTION-MIGHT: the first entry's might kept, a health potion told (`pot`, EG_POT_RELAY_MIN) and believed on the room's own clock, the receipt's share at the reference. An older relay ignores `mg` and `pot`; deploy it and the account service (acct234) in either order. The rollback floor below stands.   // world299: DRAGON-CELL (2026-10-31, world298 on its branch, renumbered past LITANY-STAND's world298 at the merge of main; from Discord: a player read every dragon's pixel off the omen the relay told the whole world at its landing; the owner chose "Cell-scoped"; bible/11-Multiplayer/Dwarven-Dragon.md DRAGON-CELL, audits/Audit-Dragon-Cell.md and Audit-Dragon-Cell-II.md; NOT YET DEPLOYED, re-hashed in place by both audits, DRAGON-BUDGET and DRAGON-EACH): a watch holds four omens, each seed its own HMAC (net/dragon/dragonSeed.js dragonOmenSeeds) and each a world cell (net/dragon/dragonLaw.js dragonCellOf); on `ask` the relay tells a dragon's omen only to a socket posed within DRAGON_TELL_PX of its cell - judged in a cell room within its cover or in a battle, never a private room - that has stood DRAGON_TELL_DWELL_MS in that cell; a socket not yet stood hears nothing, any other null no sooner than a quiet watch; an `in` reads no omen outside its cover, from a far pose or before its socket has stood; DRAGON-BUDGET (the owner: "Do it"): an account is judged in at most DRAGON_JUDGED_CELLS_MAX cells a watch, the hub's count (DRAGON_INTERNAL_JUDGE); a site is a pixel's centre in its omen's cell (dragonSiteOk); DRAGON-EACH (the owner: "open up the rewards"): a receipt signs its dragon's place (`p`, dragonPlaceOf) and the hub keeps one a dragon of the newest watch; AUDIT DRAGON-CELL III: an ask is charged each cell it could be told of (DRAGON_JUDGED_CELLS_MAX 48, the hub's word `cs`), an `in` its site's cell, and a fight's words reach a passer-by once it is granted the cell. DRAGON_RELAY_MIN 299, DRAGON_BRAIN_MIN 3. CI deploys the relay, then the service (acct233, migration 0203), then clients; in between acct232 pays one dragon a watch, and acct233 refuses a placed receipt it counted (G2). ROLLBACK FLOOR (G2): the service never below acct233 for a week after this relay last minted `p`; world298 and older read the hub's keep by its newest receipt. Carried from world297 (STOREFRONT): its kill fields and rollback floor, now carried on world301's line.
