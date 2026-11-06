@@ -245,218 +245,22 @@ export { MAX_LOOK_ITEMS, LOOK_ITEM_FIELDS, LOOK_GROUPS, LOOK_GLOW_RE, LOOK_GLOW_
 import { POSE_STRIKES, POSE_CAST_RANGES, POSE_CAST_ELEMENTS, PIXEL_UNITS, WORLD_PIXEL_BOUND, worldPixelOk, WORLD_WIDE_RELAY_MIN, relaySupportsWorldWide, POSE_BOUND, POSE_Y_BOUND, POSE_TS_MOD, poseTsDiff } from './wire/poseGeometryBounds.js';
 export { POSE_STRIKES, POSE_CAST_RANGES, POSE_CAST_ELEMENTS, PIXEL_UNITS, WORLD_PIXEL_BOUND, worldPixelOk, WORLD_WIDE_RELAY_MIN, relaySupportsWorldWide, POSE_BOUND, POSE_Y_BOUND, POSE_TS_MOD, poseTsDiff };
 
-/** The relay's close codes with a meaning of their own. */
-export const CLOSE_REPLACED = 4000;   // another socket said hello with this id and its secret
-export const CLOSE_POLICY = 1008;     // a frame the relay refused; it said why in an error frame first
-export const CLOSE_BUSY = 1013;       // the room is full or its hello gate is shut: try again later
-/** COST-2 (net/cellTree.js): A HALO IN MY OWN ROOM. The Worker maps a page's cell to the node that holds it, and a halo
- *  whose node is the node of the room the page stands in (`?of=`, HALO_OF_PARAM) is that same object - its sockets are
- *  already heard. The Worker answers such a halo with a socket closed with this code (a browser sees no HTTP status on a
- *  refused upgrade), and the page asks that halo again only after HALO_WAIT_MS, counting no drop (online.js). */
-export const CLOSE_SAME_ROOM = 4002;
-/** COST-2 part two (net/cellTree.js): THE TREE MOVED. A node split or merged has handed its rows to the nodes that hold its
- *  cells now and closes every socket with this code; the page joins its cell again at once (a short jittered wait, no
- *  drop weighed, no backoff - online.js), and the Worker sends it to the node that holds the cell now. */
-export const CLOSE_REPARTITION = 4003;
-/** COST-2: the query parameter a halo's socket names the rooms its page holds with - its own room first, then its other
- *  halos, `;` between (a cell's key has a comma of its own) - and the most it names (a halo's neighbours are at most
- *  three at a corner; the Worker reads no more than this). */
-export const HALO_OF_PARAM = 'of';
-export const HALO_OF_MAX = 9;
-/** SCALE5a (2026-10-10, Mac: "we just hit 500 online people"): THE REASON A BUSY CLOSE GIVES WHEN THE HELLO'S TOKEN WAS
- *  NEVER READ. A room's hello gate is asked before the token (server/src/index.js - a refused hello costs no signature
- *  check), so the token such a hello carried is unspent in that room and may open it on the retry. The client counted
- *  it spent and minted afresh: at a relay deploy the hub's gate refuses hundreds of the reconnect wave, and every refusal
- *  was another mint of a dozen statements against the one account database (SCALE3: a storm minted once a player and
- *  once more a busy refusal). Said in the close's REASON, the code unchanged: a client before this reads the code alone
- *  and mints as it did. A gate asked after the token (a battle's, a floor's, a realm's) closes 'busy' as before. */
-export const BUSY_TOKEN_UNREAD = 'busy, token unread';
-/** A chat line's bound (UTF-16 units) - CHAT1. */
-export const CHAT_MAX = 240;
-/** CHAT-POST: the widest item record on a chat line (JSON length), under MAX_FRAME_BYTES with the line's wrapper. */
-export const CHAT_ITEM_MAX = 6 * 1024;
-/** CHAT-POST: how many linked pieces one line may carry (typed message with several [Name] inserts). */
-export const CHAT_ITEMS_MAX = 4;
-/** CHAT-POST: the widest sum of those records' JSON, so the whole chat frame fits MAX_FRAME_BYTES. */
-export const CHAT_ITEMS_BYTES = 8 * 1024;
-/** CHAT-POST: one item on a chat line, by SHAPE - a plain object whose JSON fits CHAT_ITEM_MAX. The receiving client
- *  projects through validLootItem before a card is drawn; the relay is pure and cannot import the game's item law. */
-export function validChatItem(v) {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  const proto = Object.getPrototypeOf(v);
-  if (proto !== Object.prototype && proto !== null) return null;
-  const keys = Object.keys(v);
-  if (!keys.length || keys.length > 48) return null;
-  for (const k of keys) if (!k || k.length > 128 || k === '__proto__') return null;
-  try { if (JSON.stringify(v).length > CHAT_ITEM_MAX) return null; } catch { return null; }
-  return v;
-}
-/** CHAT-POST: one to CHAT_ITEMS_MAX items, each validChatItem, their JSON under CHAT_ITEMS_BYTES - or null. */
-export function validChatItems(v) {
-  if (!Array.isArray(v) || v.length < 1 || v.length > CHAT_ITEMS_MAX) return null;
-  const out = [];
-  let bytes = 0;
-  for (const raw of v) {
-    const one = validChatItem(raw);
-    if (!one) return null;
-    try { bytes += JSON.stringify(one).length; } catch { return null; }
-    if (bytes > CHAT_ITEMS_BYTES) return null;
-    out.push(one);
-  }
-  return out;
-}
-/** The most chat lines a client may send a second; the bucket's burst is the same number. */
-export const CHAT_HZ_MAX = 2;
-/** SAFE6 (2026-10-17, bible/11-Multiplayer/Chat-Safety-Arc.md section 7): A NEW VOICE'S PACE. A guest (the token's `k`),
- *  or an account still wearing the sprout (titles.js SPROUT_S), says one line in a public channel (chatStamp.js
- *  PUBLIC_TABS) every NEW_VOICE_GAP_MS - an ordinary conversation's pace, and a throwaway account's flood slowed to it.
- *  Party, guild and a place's talk are not slowed. Measured on the ACCOUNT's meter in each room (server/src/index.js
- *  `_paces` - AUDIT SAFE RELAY-8: it was the socket's, which K sockets or a reconnect multiplied), spent only by a line
- *  the room's budget lets through, refused with {t:'slowed', ms}. */
-export const NEW_VOICE_GAP_MS = 4000;
-/** SAFE4: the public path the account service pushes a signed mute or ban order to (server/src/index.js) - the hub
- *  applies it and hands it to its target. The Worker checks the signature before the hub is woken. */
-export const SAFE_LAW_PATH = '/v1/law';
-
-/** ═══ RED1: THE SERVER'S OWN LINE ════════════════════════════════
- *
- * Mac (2026-09-22): "I want to set up a red text system (kind of like
- * warframe) where I can message chat as the server."
- *
- * A LINE NOBODY IS SPEAKING. It carries no id and no name, because it
- * is not a person - which is also what makes it unforgeable in the
- * one way that matters: `net/chat.js`'s own note says a notice
- * recognised by the string 'Server' would be one rename away from a
- * player announcing a fake one, so this arrives as its OWN FRAME TYPE
- * and the client marks it from the type rather than from any field.
- *
- * IT IS BOUNDED LIKE A CHAT LINE because it IS one - `sanitizeChat`
- * runs on it at both ends. A broadcast is not a licence to put four
- * kilobytes over everybody's screen.
- *
- * RED_HZ_MAX IS DELIBERATELY BELOW CHAT_HZ_MAX. A player's line
- * reaches the room; this reaches EVERY PLAYER IN THE GAME, so the
- * thing that would be merely annoying at chat's rate is the whole
- * population's screen at this one.
- *
- * AND IT IS 1 RATHER THAN THE 0.5 THIS WAS FIRST WRITTEN AS, because
- * `tokenGate` CANNOT EXPRESS A RATE BELOW ONE A SECOND: a fresh bucket
- * starts with `rate` tokens and the gate needs a whole one, so at 0.5
- * the very first frame is refused and every one after it - the feature
- * would have been silently dead rather than slow. The pins caught it;
- * the constraint is now written down at `tokenGate` itself so the next
- * slice that wants "one every ten seconds" meets it before shipping.
- */
-export const RED_HZ_MAX = 1;
-/** MOD1: mute orders a socket may carry a second. One: an order is a
- *  moderator's deliberate act, and tokenGate cannot go lower. */
-export const MUTE_HZ_MAX = 1;
-/** TITLE-N: the Dungeon Master's lines a second - RED_HZ_MAX's reason: /dm reaches everyone on the World channel, and
- *  tokenGate cannot go lower than one. Its own bucket, so a DM narrating spends none of the server line's. */
-export const DM_HZ_MAX = 1;
-/** RENOWN1: renown orders a socket may carry a second. One, and far more than a level rises: the gate is only there so a
- *  socket cannot make the room verify signatures without limit. */
-export const RENOWN_HZ_MAX = 1;
-/** AUDIT RENOWN1 (SEC-2/WIRE-1): the ROOM's renown fans a second, every carrier together. A rise is a frame to everyone
- *  in the room, and RENOWN_HZ_MAX bounds a socket, not the room it fans to - forty sockets of one account made a room
- *  of a hundred send 5,600 frames a second. Four: a room of honest players rises a few times an hour, so this is only a
- *  ceiling on what many sockets can make one room say. Over it a rise is dropped unanswered, and its carrier sends it
- *  again (RENOWN_RESEND_MS) because it has not heard its echo. */
-export const RENOWN_ROOM_HZ_MAX = 4;
-/** AUDIT RENOWN1 WIRE-2: how long after an order the client sends it again down a socket whose room has not answered
- *  with the level - the relay's echo of the rise, or its word that the room already holds it. */
-export const RENOWN_RESEND_MS = 3_000;
-/** AUDIT RENOWN1 WIRE-2: how long the client keeps an order to send - inside the order's own minute (identityToken.js
- *  ORDER_TTL_S, 60), with ten seconds for the clocks and the wire; past it the relay would refuse it, and the next hello
- *  carries the level. A number and not `(ORDER_TTL_S - 10) * 1000`: identityToken.js imports this file, so its constant
- *  is not yet made when this one is (test/net/auditrenown1.test.js holds the two together). */
-export const RENOWN_ORDER_KEEP_MS = 50_000;
-/** GUILD1c: guild orders a socket may carry a second, `guild` and `guildout` on one bucket - RENOWN_HZ_MAX's reason: a
- *  membership moves a few times in a character's life, and the gate is there so a socket cannot make the room verify
- *  signatures without limit. */
-export const GUILD_ORDER_HZ_MAX = 1;
-/** GUILD1c: the ROOM's guild-tag fans a second, every carrier together (RENOWN_ROOM_HZ_MAX's reason). Over it the
- *  change still lands and its carrier hears it; the rest of the room reads the tag off its next roster. */
-export const GUILD_ROOM_HZ_MAX = 4;
-/** GUILD1c: how long the client keeps a guild order to carry down a socket welcomed after it - RENOWN_ORDER_KEEP_MS's
- *  number and reason: inside the order's own minute, with ten seconds for the clocks and the wire. */
-export const GUILD_ORDER_KEEP_MS = 50_000;
-/**
- * FIELD BUGS 2026-10-14 QUEST-HOME (Mac, 2026-10-15: "Close both"): A HOME THAT MOVED, SAID TO EVERY PAGE ONLINE. A page
- * reads every town's homes at its boot (server-account/src/homes.js homeLayouts) and knows nothing of a house bought
- * after it, so a quest could still pick its residence in one. The service answers each act that moves a home with a
- * signed home order (identityToken.js mintHomeOrder), the acting client carries it to the hub, and the hub - the one room
- * every online player holds a socket to - checks it with the key it holds and fans it as a home word to everyone:
- * `{t:'home', l:[{m, u, d, i}]}`, town `m`'s buildings `u` homes now and `d` homes no more, `i` the order's second. The hub
- * also holds the words of the last HOME_WORDS_KEEP_MS (HOME_WORDS_MAX at most) and says them on every welcome, so a page
- * whose boot read went out before a purchase and whose hub link opened after it still hears it.
- *
- * Orders a socket may carry a second - GUILD_ORDER_HZ_MAX's reason: a home moves a few times a day, and the gate is there
- * so a socket cannot make the hub verify signatures without limit.
- */
-export const HOME_ORDER_HZ_MAX = 1;
-/** QUEST-HOME: how long the client keeps a home order to carry to a hub socket welcomed after it - GUILD_ORDER_KEEP_MS's
- *  number and reason. */
-export const HOME_ORDER_KEEP_MS = 50_000;
-/** QUEST-HOME: how long the hub holds a home word for a page that joins after it, and how many it holds. */
-export const HOME_WORDS_KEEP_MS = 10 * 60_000;
-export const HOME_WORDS_MAX = 128;
-/** QUEST-HOME: the hub's storage key for the words it holds - its own prefix, apart from every one a drain or the hub's
- *  sweep deletes (EVENT_KEY's reason). */
-export const HOME_WORDS_KEY = 'homewords:held';
-/** QUEST-HOME: home words a page takes in a second - a frame is a list (a welcome's whole held list is one), and the
- *  relay is the player's own choice (`?server=`), so what one says is gated coming in as a chat line is. */
-export const HOME_IN_HZ_MAX = 4;
-/** QUEST-HOME: one home word as the hub says it - `{m, u, d, i}` - or null: a town, its buildings that are homes now
- *  and are none, never one twice and never none at all, and the order's second (identityToken.js homeOrderValid's
- *  shapes, homeLaw.js HOME_ORDER_KEYS_MAX's bound). */
-export function validHomeWord(w) {
-  if (!w || typeof w !== 'object' || Array.isArray(w) || !homeMapIdOk(w.m) || !Number.isSafeInteger(w.i) || w.i <= 0) return null;
-  if (!Array.isArray(w.u) || !Array.isArray(w.d)) return null;
-  const all = [...w.u, ...w.d];
-  if (!all.length || all.length > HOME_ORDER_KEYS_MAX || !all.every(homeBuildingKeyOk) || new Set(all).size !== all.length) return null;
-  return { m: w.m, u: [...w.u], d: [...w.d], i: w.i };
-}
-/** QUEST-HOME: a home frame's words, each valid, in the order said - null for a frame that is no home frame. */
-export function validHomeFrame(m) {
-  if (!m || !Array.isArray(m.l) || !m.l.length || m.l.length > HOME_WORDS_MAX) return null;
-  const words = m.l.map(validHomeWord);
-  return words.every(Boolean) ? words : null;
-}
-/**
- * EVENT1 (2026-09-25, Mac: "I wanna do a fun live event for the server ... turn the skies of Daggerfall into a detailed
- * oblivion styled dread in prep for the world bosses. Red lightning and such"). THE LIVE EVENTS A DEV MAY STAGE for
- * every player online at once. A word, not a recipe: what an event LOOKS like is the client's (world/dreadSky.js), so
- * the relay carries one of these names and nothing a stager could shape into anything else. Appended, never
- * reordered or renamed - a client that does not know a word shows no event, so a new one is safe against an old build.
- */
-export const LIVE_EVENTS = Object.freeze(['dread', 'sunbaby', 'rocket', 'newera']);   // SUNBABY1: the sun baby's sky of flowers (world/sunbabySky.js), world163; ROCKET1: the rocket's mounds, farting horses and frenzy (world/rocketEvent.js), world253
-/** EVENT1: stages a second - a dev's deliberate act, and tokenGate cannot go lower (RED_HZ_MAX's reason). */
-export const EVENT_HZ_MAX = 1;
-/** EVENT1: the hub's storage key for the event staged now - its own prefix, apart from every one a drain or the hub's
- *  sweep deletes (`hellos`, `look:`, `secret:`, `party:`, `world:`, `acct:`): an event outlives the players who saw it
- *  begin, and ends when a dev ends it. */
-export const EVENT_KEY = 'event:live';
-/** EVENT1: a live event as the relay says it - `{kind, at}`, a known word and the relay's ms it was staged; null is none. */
-export const validLiveEvent = (e) => e != null && typeof e === 'object' && !Array.isArray(e) && LIVE_EVENTS.includes(e.kind) && Number.isSafeInteger(e.at) && e.at > 0;
-/** Over-rate chat lines dropped in a row before the socket is closed. */
-export const CHAT_STRIKES_MAX = 20;
-/** The most sockets a CHAT room holds - one room hears the whole world, so it runs deeper than a cell's. */
-export const CHAT_SOCKETS_MAX = 2048;
-/** The most hellos a CHANNEL admits a second (AUDIT CHAT A1: the gate is never off; a channel's hello costs no look and no storage read, so it runs deeper). */
-export const CHAT_HELLO_HZ_MAX = 50;
-/** ROSTER-G (2026-09-16, Mac: "Players dont show in online"): THE CHANNEL HAS A ROSTER, and this is how many names its
- *  welcome carries. CHAT-R1 asked for "all currently online players" and the panel was wired to the PRESENCE
- *  session - the peers in the player's own map cell - so a friend two towns over never showed. The one room every
- *  player is in is the world channel (CHAT_WORLD_ROOM), so its welcome names who is in it ({id, name}, no look, no
- *  pose - nothing is drawn from a channel) and its join and leave are said. Nearest-first has no meaning in a channel;
- *  the list is socket order, cut at this many, and `n` in the welcome is the true count so a cut list still says
- *  how many are online. Above the panel's own ROSTER_ROWS_MAX (200) and a full event (SOCKETS_MAX, 256). */
-export const CHAT_ROSTER_MAX = 512;
-/** The most chat lines a whole CHANNEL relays a second (AUDIT CHAT A2: the fan is every line to everyone - the room's budget, not the socket's). */
-export const CHAT_ROOM_HZ_MAX = 20;
-/** The World tab's room: the one chat channel there is. */
-export const CHAT_WORLD_ROOM = 'chat:world';
+// DFO-77 (WIRE-SPLIT checkpoint 2): close codes, chat message shape/rate, server-line/mute/DM/renown/guild
+// order rates, home words, live events and chat presence bounds moved verbatim to src/net/wire/ - each a
+// cohesive leaf with no dependency on another wire schema or validator. Imported (for this file's own
+// later use) and re-exported (so every existing import path and name stays exactly as it was).
+import { CLOSE_REPLACED, CLOSE_POLICY, CLOSE_BUSY, CLOSE_SAME_ROOM, CLOSE_REPARTITION, HALO_OF_PARAM, HALO_OF_MAX, BUSY_TOKEN_UNREAD } from './wire/closeCodes.js';
+export { CLOSE_REPLACED, CLOSE_POLICY, CLOSE_BUSY, CLOSE_SAME_ROOM, CLOSE_REPARTITION, HALO_OF_PARAM, HALO_OF_MAX, BUSY_TOKEN_UNREAD };
+import { CHAT_MAX, CHAT_ITEM_MAX, CHAT_ITEMS_MAX, CHAT_ITEMS_BYTES, validChatItem, validChatItems, CHAT_HZ_MAX, NEW_VOICE_GAP_MS, SAFE_LAW_PATH } from './wire/chatMessage.js';
+export { CHAT_MAX, CHAT_ITEM_MAX, CHAT_ITEMS_MAX, CHAT_ITEMS_BYTES, validChatItem, validChatItems, CHAT_HZ_MAX, NEW_VOICE_GAP_MS, SAFE_LAW_PATH };
+import { RED_HZ_MAX, MUTE_HZ_MAX, DM_HZ_MAX, RENOWN_HZ_MAX, RENOWN_ROOM_HZ_MAX, RENOWN_RESEND_MS, RENOWN_ORDER_KEEP_MS, GUILD_ORDER_HZ_MAX, GUILD_ROOM_HZ_MAX, GUILD_ORDER_KEEP_MS } from './wire/modOrderRates.js';
+export { RED_HZ_MAX, MUTE_HZ_MAX, DM_HZ_MAX, RENOWN_HZ_MAX, RENOWN_ROOM_HZ_MAX, RENOWN_RESEND_MS, RENOWN_ORDER_KEEP_MS, GUILD_ORDER_HZ_MAX, GUILD_ROOM_HZ_MAX, GUILD_ORDER_KEEP_MS };
+import { HOME_ORDER_HZ_MAX, HOME_ORDER_KEEP_MS, HOME_WORDS_KEEP_MS, HOME_WORDS_MAX, HOME_WORDS_KEY, HOME_IN_HZ_MAX, validHomeWord, validHomeFrame } from './wire/homeWords.js';
+export { HOME_ORDER_HZ_MAX, HOME_ORDER_KEEP_MS, HOME_WORDS_KEEP_MS, HOME_WORDS_MAX, HOME_WORDS_KEY, HOME_IN_HZ_MAX, validHomeWord, validHomeFrame };
+import { LIVE_EVENTS, EVENT_HZ_MAX, EVENT_KEY, validLiveEvent } from './wire/liveEvents.js';
+export { LIVE_EVENTS, EVENT_HZ_MAX, EVENT_KEY, validLiveEvent };
+import { CHAT_STRIKES_MAX, CHAT_SOCKETS_MAX, CHAT_HELLO_HZ_MAX, CHAT_ROSTER_MAX, CHAT_ROOM_HZ_MAX, CHAT_WORLD_ROOM } from './wire/chatPresence.js';
+export { CHAT_STRIKES_MAX, CHAT_SOCKETS_MAX, CHAT_HELLO_HZ_MAX, CHAT_ROSTER_MAX, CHAT_ROOM_HZ_MAX, CHAT_WORLD_ROOM };
 /** The largest world frame the room stores (UTF-16 units) - WORLD1; anything else keeps MAX_FRAME_BYTES. */
 export const WORLD_FRAME_MAX = 512 * 1024;
 /** AUDIT WORLD6a B3: a BUILDING's memory is a shelf or two and a handful of doors (a shop shelf measured at 2-4 KB;
@@ -1615,7 +1419,7 @@ export const KEEPALIVE_FAN_MS = HEARTBEAT_MS / 2;
  *  is deployed by CI and the relay by hand, so a skew between them is the ordinary state of a release day, and until
  *  now nothing on either end could see it. */
 // Integrated Arena spectator visibility with staff teleport, stable boat identity and private ownership; deploy relay before clients.
-export const RELAY_VERSION = 'world304';   // world304 (DFO-77 WIRE-SPLIT, 2026-11-05, NOT YET DEPLOYED): src/net/wire/sharedClock.js, poseRateBounds.js, lookConstants.js and poseGeometryBounds.js JOIN THE BUNDLE - the shared clock, pose/hello rate bounds, look-equip shape and pose/geometry bounds moved out of this file's own text into their own leaf modules, re-exported here so every import path and export name is unchanged; wire.js imports all four where the extracted code used to stand (after this file's own siegeRef.js/instanceRoom.js imports, so neither of those re-walks). No field, bound or behavior changed - mechanical extraction alone. Carried forward unchanged: world303's live event word `newera` joins LIVE_EVENTS (LIVE_EVENT_RELAY_MIN.newera); an older relay closes a socket that stages it, so deploy the relay before the site. Carried: the ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`; and from world297 (STOREFRONT) a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay.
+export const RELAY_VERSION = 'world305';   // world305 (DFO-77 WIRE-SPLIT checkpoint 2, 2026-11-05, NOT YET DEPLOYED): src/net/wire/closeCodes.js, chatMessage.js, modOrderRates.js, homeWords.js, liveEvents.js and chatPresence.js JOIN THE BUNDLE - close codes, chat message shape/rate, server-line/mute/DM/renown/guild order rates, home words, live events and chat presence bounds moved out of this file's own text into their own leaf modules, re-exported here so every import path and export name is unchanged; wire.js imports all six where the extracted code used to stand (after this file's own homeLaw.js import, so it does not re-walk). No field, bound or behavior changed - mechanical extraction alone. Carried forward unchanged: world304's checkpoint-1 leaf split (sharedClock.js, poseRateBounds.js, lookConstants.js, poseGeometryBounds.js); world303's live event word `newera` joins LIVE_EVENTS (LIVE_EVENT_RELAY_MIN.newera); an older relay closes a socket that stages it, so deploy the relay before the site. Carried: the ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`; and from world297 (STOREFRONT) a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay.
 // world302: LEGIBLE (2026-10-31, world295, world298 then world299 on its branch, renumbered past main's world295-world301 at the merges; bible/01-Overview/Readability-Arc.md LEGIBLE 3 and LEGIBLE 4; NOT YET DEPLOYED): the relay's files formatted by the one formatter (tools/format.mjs) and net/eliteGates/egFragLaw.js's comma sequence written as two statements - the same behaviour, new bytes (tools/sameProgram.mjs proves every formatted file the same program); world297 STOREFRONT's law is unchanged. Carried from world299 (DRAGON-CELL): its ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`. Carried from world297 (STOREFRONT): a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay (bible/06-Systems/Storefront.md section 10).
 // world301: CACHE-SPREAD (2026-10-31, world300 on its branch, renumbered past EG-MIGHT's world300 at the merge of main; Mac: "no daily cap ... value finds from 5 to 10"; bible/06-Systems/Aurum.md section 3a): net/aurumCacheLaw.js, in the bundle through net/cacheProof.js - a cache gives 5 to 10 Aurum by its hash and the law holds no day's bound. The relay's own words are unchanged: the welcome's `cp` as world299 signs it. Deploy the relay, then the service (acct235), then clients. EG-MIGHT's note (world300, below) stands.
 // world300: EG-MIGHT (2026-10-31, world298 then world299 on its branch, renumbered past LITANY-STAND's world298 and DRAGON-CELL's world299 at the merges of main; the owner: "Address DMG cap in Elite Breach"; bible/11-Multiplayer/Elite-Gates.md section 21.1): a breach member's token's kit might (`mg`, net/mightLaw.js) rides its socket and its admission (net/eliteGates/egMight.js egTokenAtt - it joins the bundle with net/mightLaw.js), its purse grown by it and its share of a body's health by its root; AUDIT POTION-MIGHT: the first entry's might kept, a health potion told (`pot`, EG_POT_RELAY_MIN) and believed on the room's own clock, the receipt's share at the reference. An older relay ignores `mg` and `pot`; deploy it and the account service (acct234) in either order. The rollback floor below stands.   // world299: DRAGON-CELL (2026-10-31, world298 on its branch, renumbered past LITANY-STAND's world298 at the merge of main; from Discord: a player read every dragon's pixel off the omen the relay told the whole world at its landing; the owner chose "Cell-scoped"; bible/11-Multiplayer/Dwarven-Dragon.md DRAGON-CELL, audits/Audit-Dragon-Cell.md and Audit-Dragon-Cell-II.md; NOT YET DEPLOYED, re-hashed in place by both audits, DRAGON-BUDGET and DRAGON-EACH): a watch holds four omens, each seed its own HMAC (net/dragon/dragonSeed.js dragonOmenSeeds) and each a world cell (net/dragon/dragonLaw.js dragonCellOf); on `ask` the relay tells a dragon's omen only to a socket posed within DRAGON_TELL_PX of its cell - judged in a cell room within its cover or in a battle, never a private room - that has stood DRAGON_TELL_DWELL_MS in that cell; a socket not yet stood hears nothing, any other null no sooner than a quiet watch; an `in` reads no omen outside its cover, from a far pose or before its socket has stood; DRAGON-BUDGET (the owner: "Do it"): an account is judged in at most DRAGON_JUDGED_CELLS_MAX cells a watch, the hub's count (DRAGON_INTERNAL_JUDGE); a site is a pixel's centre in its omen's cell (dragonSiteOk); DRAGON-EACH (the owner: "open up the rewards"): a receipt signs its dragon's place (`p`, dragonPlaceOf) and the hub keeps one a dragon of the newest watch; AUDIT DRAGON-CELL III: an ask is charged each cell it could be told of (DRAGON_JUDGED_CELLS_MAX 48, the hub's word `cs`), an `in` its site's cell, and a fight's words reach a passer-by once it is granted the cell. DRAGON_RELAY_MIN 299, DRAGON_BRAIN_MIN 3. CI deploys the relay, then the service (acct233, migration 0203), then clients; in between acct232 pays one dragon a watch, and acct233 refuses a placed receipt it counted (G2). ROLLBACK FLOOR (G2): the service never below acct233 for a week after this relay last minted `p`; world298 and older read the hub's keep by its newest receipt. Carried from world297 (STOREFRONT): its kill fields and rollback floor, now carried on world301's line.
