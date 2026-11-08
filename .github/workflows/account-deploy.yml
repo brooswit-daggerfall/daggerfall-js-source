@@ -190,6 +190,7 @@ on:
       - "src/net/wire/numberValidators.js"
       - "src/net/wire/identityPatterns.js"
       - "src/net/wire/nameChatText.js"
+      - "src/net/wire/identityRouting.js"
       - "src/net/eliteGates/egShape.js"
       - "src/net/siege/siegeRef.js"
       - "src/net/siege/refereeHealthShare.js"
