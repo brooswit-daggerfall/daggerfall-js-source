@@ -123,13 +123,15 @@ test('MAIL1 law: a letter carries the chat\'s characters (visibleText - one law)
   for (const s of [raw, 'a\u200db', '\u{1F468}\u200d\u{1F469}', 'x'.repeat(CHAT_MAX + 9), 'a\u0300\u0300\u0300\u0300b', '\ud800lone']) {
     assert.equal(sanitizeChat(s), visibleText(s).replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX).replace(/[\uD800-\uDBFF]$/, '').trim());
   }
-  const wire = src('src/net/wire.js');
-  assert.match(wire, /export function sanitizeChat\(text\) \{\n  let s = visibleText\(text\)\.replace\(\/\\s\+\/g, ' '\)\.trim\(\)\.slice\(0, CHAT_MAX\);/, 'the chat line is visibleText, folded and bounded');
+  // PIN MOVED (DFO-77 WIRE-SPLIT checkpoint 7): sanitizeChat and wordsLine moved out of wire.js itself into
+  // src/net/wire/nameChatText.js, re-exported from wire.js unchanged
+  const nameChatText = src('src/net/wire/nameChatText.js');
+  assert.match(nameChatText, /export function sanitizeChat\(text\) \{\n  let s = visibleText\(text\)\.replace\(\/\\s\+\/g, ' '\)\.trim\(\)\.slice\(0, CHAT_MAX\);/, 'the chat line is visibleText, folded and bounded');
   // JOURNAL1 moved the letter's line law into wire.js beside visibleText (wordsLine, foldBlankLines), where the journal
   // page reads it too - one law for a player's lines, and that law is still visibleText's
   assert.match(src('src/net/letterLaw.js'), /import \{ wordsLine, foldBlankLines \} from '\.\/wire\.js';/, 'the letter reads the same law');
   // PIN MOVED (TEXT-F1): still visibleText's, its words starred (net/nameFilter.js maskText)
-  assert.match(wire, /export const wordsLine = \(line\) => maskText\(visibleText\(String\(line \?\? ''\)/, 'and a line of it is visibleText\'s, its words starred');
+  assert.match(nameChatText, /export const wordsLine = \(line\) => maskText\(visibleText\(String\(line \?\? ''\)/, 'and a line of it is visibleText\'s, its words starred');
 });
 
 test('MAIL1 law: a letter past its bound is REFUSED, never cut - one word each (the service returns them verbatim, and every one has a sentence); and the widest letter a player can type always fits the service\'s 4 KiB body (mutants: a bound off by one; a letter trimmed to fit)', () => {

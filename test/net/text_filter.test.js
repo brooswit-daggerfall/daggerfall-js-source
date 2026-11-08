@@ -158,8 +158,11 @@ test('TEXT-F1 the service: a rank\'s name with a caught word is refused, naming 
 
 test('TEXT-F1 the seams: every surface reads the one reader - the chat\'s and the words\' laws in wire.js, the look\'s class, the boards\' reads, the rank\'s refusal and its word through the route (mutants: none - each seam\'s own mutant is the behaviour pin above)', () => {
   const wire = src('src/net/wire.js');
-  assert.match(wire, /return maskText\(s\.trim\(\)\);/);
-  assert.match(wire, /export const wordsLine = \(line\) => maskText\(visibleText\(/);
+  // PIN MOVED (DFO-77 WIRE-SPLIT checkpoint 7): sanitizeChat and wordsLine moved out of wire.js itself into
+  // src/net/wire/nameChatText.js, re-exported from wire.js unchanged
+  const nameChatText = src('src/net/wire/nameChatText.js');
+  assert.match(nameChatText, /return maskText\(s\.trim\(\)\);/);
+  assert.match(nameChatText, /export const wordsLine = \(line\) => maskText\(visibleText\(/);
   assert.match(wire, /&& !textCaught\(look\.class\) \? look\.class\.trim\(\) : null;/);
   assert.match(src('server-account/src/board.js'), /subject: maskText\(n\.subject\), body: maskText\(n\.body\),/);
   assert.match(src('server-account/src/board.js'), /subject: maskText\(x\.subject\), body: maskText\(x\.body\),/, 'the server\'s notices too');

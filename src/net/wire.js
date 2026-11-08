@@ -343,139 +343,10 @@ export { QUEST_ROOM_BYTES_PER_S, questInGate, QUEST_HUB_MIN_MS };
 import { INBOUND_FRAME_MAX } from './wire/inboundFrameMax.js';
 export { INBOUND_FRAME_MAX };
 
-const finite = (v) => typeof v === 'number' && Number.isFinite(v);
-const uint = (v, max) => (finite(v) && v >= 0 ? Math.min(max, Math.floor(v)) : null);
-/** TV-BEYOND: a number as the world's pixel, clamped into WORLD_PIXEL_BOUND (the party pose's own clamp, both ways). */
-const worldPixelIn = (v) => (finite(v) ? Math.max(1 - WORLD_PIXEL_BOUND, Math.min(WORLD_PIXEL_BOUND - 1, Math.floor(v))) : null);
-const ID_RE = /^[A-Za-z0-9_-]{4,40}$/;
-const SECRET_RE = /^[A-Za-z0-9_-]{8,64}$/;
-/** ACC1d: what an identity token LOOKS like - `v1.<base64url body>.<base64url sig>`,
- *  which is `src/net/identityToken.js`'s own shape. Bounded because an
- *  unbounded string reaches WebCrypto on the relay, and the verifier
- *  refuses an oversized one anyway (TOKEN_MAX there); this is the
- *  cheaper refusal, before a frame is even accepted.
- *
- *  SEASON1 part two (world149): THE BODY'S BOUND IS 640, it was 512. A token wearing every optional claim at once - a
- *  seat title and its claim, every glyph, an aura, a mute, the Renown cap, a guild, the realm's word and now a Season's
- *  banner ribbon - is 540 characters of body (523 before the ribbon, already past it), so a hello the service signed
- *  would have been refused here as 'bad token' (test/ui/shadowfang.test.js AUDIT B8, which now wears all of them). The
- *  verifier's 1024 (TOKEN_MAX) still bounds the whole.
- *
- *  AUDIT LEGACY III O11 (world174 - world172 on its branch, re-hashed in place): 800 - identityToken.js TOKEN_BODY_MAX, which the minter asks
- *  too. Every claim at once had reached 639 of 640, and a house (LEGACY7) took such a token past it: minted, then
- *  refused here at every hello. With a house at its bounds and the realm character (`ci`) the body is 778.
- *
- *  WIKIMAID (world214): 864 - the WikiMaid's glyph took every claim at once, a house and the arms to 808 of 800. SHOP (world274): 896 - the Origin's, to 867. PVP-VILLAIN-KEEP (world281): 928 - `vl`, a house and every claim but the crowns: 899.
- *
- *  THE VERSION PREFIX IS NOT SPELLED OUT HERE. identityToken.js is the
- *  one home for which version exists and the verifier refuses anything
- *  else before parsing a byte; a second copy of `v1` in this file would
- *  be a second thing to forget on the day there is a v2. */
-const TOKEN_RE = /^[A-Za-z0-9]{1,8}\.[A-Za-z0-9_-]{1,928}\.[A-Za-z0-9_-]{1,128}$/;
-
-/** The name a refused one becomes. Not a mask (`C**` is a shape a
- *  player treats as a puzzle) and not an error the relay could not
- *  deliver anyway - just the default everyone starts as. */
-export const FALLBACK_NAME = 'Traveller';
-
-/**
- * A name the room will show: printable ASCII, trimmed, bounded, never
- * empty - and NAME-F2, never one the filter refuses.
- *
- * THE FILTER RUNS HERE BECAUSE HERE IS THE ONLY PLACE IT CANNOT BE
- * SKIPPED. The pane refuses a bad name at entry with a reason, which
- * is the half a player sees; this is the half that holds when the
- * client is not ours. `parse` runs it on every `hello` the relay
- * takes, and the client runs it again on every peer name it is told -
- * so a modified client can neither publish a refused name nor be shown
- * one. A check that only lives in the UI is a check that a devtools
- * console removes.
- *
- * Idempotent, as the rest of this module is: what comes out is a name
- * the filter allows, so running it twice changes nothing.
- */
-export function sanitizeName(name) {
-  let s = '';
-  for (const ch of String(name ?? '')) { const c = ch.charCodeAt(0); if (c >= 32 && c <= 126) s += ch; }
-  s = s.trim().slice(0, NAME_MAX);
-  if (!s) return FALLBACK_NAME;
-  return nameAllowed(s) ? s : FALLBACK_NAME;
-}
-
-/** What a chat line may not carry: every FORMAT character (Unicode Cf -
- *  the bidi controls, the zero widths, the joiners, the soft hyphen, the
- *  tag block, the BOM: AUDIT CHAT A4 - five hand-written ranges missed
- *  U+061C and the tags) and the variation selectors bar U+FE0F, which
- *  emoji presentation needs. EMOTE1: bar the one joiner sanitizeChat
- *  keeps between two pictographs, which is how an emoji is joined. */
-const INVISIBLE = /[\p{Cf}\uFE00-\uFE0E\u{E0100}-\u{E01EF}]/u;
-/** EMOTE1: a pictograph - an emoji's base (Unicode Extended_Pictographic: the faces, the people, the hearts, the
- *  signs a joiner makes a profession of) - and what may follow one inside an emoji: its presentation selector, a skin
- *  tone, the keycap's enclosing mark. */
-const EMOJI_PICTO = /\p{Extended_Pictographic}/u;
-const EMOJI_TAIL = /[\uFE0F\u20E3\u{1F3FB}-\u{1F3FF}]/u;
-
-/** WHAT A PLAYER'S WORDS MAY CARRY, whatever surface draws them: control and format characters gone (a line cannot
- *  rewrite the line before it, or hide in zero width), a lone surrogate gone (B3: half a character is not a character),
- *  a stack of combining marks cut to three (A4: two hundred on one letter paint over the game), and the one joiner
- *  EMOTE1 keeps between two pictographs. Every other character is a person's own. No whitespace is collapsed and
- *  nothing is bounded here: those are the surface's (a chat line is one line of CHAT_MAX; MAIL1's letter keeps its
- *  lines - net/letterLaw.js), which is why MAIL1 took this loop out of sanitizeChat rather than copying it - one law
- *  for the characters, not two that drift. A newline is a control character and goes, so a caller that keeps lines
- *  splits on them first. Idempotent. */
-export function visibleText(text) {
-  let s = '';
-  const cps = [...String(text ?? '')];
-  let inEmoji = false;   // EMOTE1: the last thing kept was a pictograph, or its selector or skin tone
-  for (let i = 0; i < cps.length; i++) {
-    const ch = cps[i];
-    const c = ch.codePointAt(0);
-    // EMOTE1 (2026-09-23, Addison Knox: "Emotes, be it emojis or additional animations"): THE ONE JOINER KEPT. A zero
-    // width joiner BETWEEN TWO PICTOGRAPHS is what makes a family, a profession, a rainbow flag - one emoji, drawn as
-    // one glyph - and it hides nothing there: a pictograph stands on each side of it, in plain sight. Anywhere else it
-    // is the invisible it always was (between letters it splits a word a filter reads), and it goes.
-    if (c === 0x200d) {
-      if (inEmoji && i + 1 < cps.length && EMOJI_PICTO.test(cps[i + 1])) s += ch;
-      continue;
-    }
-    if (c < 32 || (c >= 0x7f && c <= 0x9f) || (c >= 0xd800 && c <= 0xdfff) || INVISIBLE.test(ch)) continue;
-    s += ch;
-    inEmoji = EMOJI_PICTO.test(ch) || (inEmoji && EMOJI_TAIL.test(ch));
-  }
-  return s.replace(/(\p{M}{3})\p{M}+/gu, '$1');
-}
-
-/** A chat line the room will relay: the characters a player's words may carry (visibleText), whitespace collapsed,
- *  trimmed, bounded - or '' when nothing is left to say - and TEXT-F1: every word the filter catches starred
- *  (net/nameFilter.js maskText - the line never longer, its marks kept). Idempotent, so what the client sends the relay
- *  takes (the panel is DOM text: nothing here is markup); and the relay runs it too, so a line from a client that never
- *  did is starred for everyone it reaches. */
-export function sanitizeChat(text) {
-  let s = visibleText(text).replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX);
-  // the bound can fall inside a pair (no half of a character) or just past a joiner, whose pictograph it cut away
-  // (EMOTE1: a joiner with nothing after it joins nothing) - either leaves a tail a second pass would take; it goes now
-  while (/[\uD800-\uDBFF]$/.test(s) || s.endsWith('\u200d')) s = s.slice(0, -1);
-  return maskText(s.trim());
-}
-
-/** MAIL1 + JOURNAL1: ONE LINE OF A PLAYER'S WORDS WHERE THE WORDS KEEP THEIR LINES - a letter's (net/letterLaw.js) and a
- *  journal page's (the page law below): the characters a player's words may carry (visibleText), a tab one space, every
- *  run of whitespace one space (the two Unicode line separators with it: a line is one line), trimmed; '' for a line
- *  with nothing on it, which is the blank line between two paragraphs. MAIL1 wrote it for the letter; JOURNAL1 moved it
- *  here when a page needed the same law, so a letter kept in a journal and a page sent as a letter are cleaned by one
- *  law, not two that drift. Idempotent. */
-export const wordsLine = (line) => maskText(visibleText(String(line ?? '').replace(/\t/g, ' ')).replace(/\s+/g, ' ').trim());   // TEXT-F1: its words starred as a chat line's
-
-/** ...and those lines laid out: a run of blank lines one blank line, none at either end. A new array; idempotent. */
-export function foldBlankLines(lines) {
-  const out = [];
-  for (const line of lines) {
-    if (!line && (!out.length || out[out.length - 1] === '')) continue;
-    out.push(line);
-  }
-  while (out.length && out[out.length - 1] === '') out.pop();
-  return out;
-}
+import { finite, uint, worldPixelIn } from './wire/numberValidators.js';
+import { ID_RE, SECRET_RE, TOKEN_RE } from './wire/identityPatterns.js';
+import { FALLBACK_NAME, sanitizeName, visibleText, sanitizeChat, wordsLine, foldBlankLines } from './wire/nameChatText.js';
+export { FALLBACK_NAME, sanitizeName, visibleText, sanitizeChat, wordsLine, foldBlankLines };
 
 /** Is this key a channel's: one of CHAT_ROOMS - no poses relayed, no roster, every line to everyone. */
 export const isChatRoom = (key) => CHAT_ROOMS.has(String(key ?? ''));
@@ -1071,7 +942,7 @@ export const KEEPALIVE_FAN_MS = HEARTBEAT_MS / 2;
  *  is deployed by CI and the relay by hand, so a skew between them is the ordinary state of a release day, and until
  *  now nothing on either end could see it. */
 // Integrated Arena spectator visibility with staff teleport, stable boat identity and private ownership; deploy relay before clients.
-export const RELAY_VERSION = 'world309';   // world309 (DFO-77 WIRE-SPLIT checkpoint 6, 2026-11-08, NOT YET DEPLOYED): src/net/wire/socialPartyInGates.js, questShareGates.js and inboundFrameMax.js JOIN THE BUNDLE - closes out the checkpoint-4-deferred party/session gates now that tokenGate.js (checkpoint 5) exists: socialInGate/noteInGate/partyInGate move into socialPartyInGates.js; questInGate and its QUEST_ROOM_BYTES_PER_S budget join QUEST_HUB_MIN_MS (moved from its own far-later position beside questShareGate, which stays in wire.js referencing the facade-imported constant, same pattern as every other deferred gate) in questShareGates.js; and the welcome frame's own INBOUND_FRAME_MAX moves into inboundFrameMax.js. No field, bound or behavior changed - mechanical extraction alone. Carried forward unchanged: world308's checkpoint-5 leaf split (tokenGate.js); world307's checkpoint-4 leaf split (socialRoomLaw.js, partyTravelRates.js, partyCaps.js, partyPoseBounds.js, socialActs.js, accountSweep.js); world306's checkpoint-3 leaf split (worldFrameLimits.js, foesFrameLimits.js, questFrameLimits.js, actHitLimits.js, byteGate.js, chatChannels.js); world305's checkpoint-2 leaf split (closeCodes.js, chatMessage.js, modOrderRates.js, homeWords.js, liveEvents.js, chatPresence.js); world304's checkpoint-1 leaf split (sharedClock.js, poseRateBounds.js, lookConstants.js, poseGeometryBounds.js); world303's live event word `newera` joins LIVE_EVENTS (LIVE_EVENT_RELAY_MIN.newera); an older relay closes a socket that stages it, so deploy the relay before the site. Carried: the ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`; and from world297 (STOREFRONT) a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay.
+export const RELAY_VERSION = 'world310';   // world310 (DFO-77 WIRE-SPLIT checkpoint 7, 2026-11-08, NOT YET DEPLOYED): src/net/wire/numberValidators.js, identityPatterns.js and nameChatText.js JOIN THE BUNDLE - the generic finite/uint/worldPixelIn number checks, the ID/SECRET/TOKEN identity-string regexes, and the player-name/chat-line text sanitizers (FALLBACK_NAME, sanitizeName, visibleText, sanitizeChat, wordsLine, foldBlankLines) moved out of this file's own text into their own leaf modules. finite, uint, worldPixelIn, ID_RE, SECRET_RE, TOKEN_RE, INVISIBLE, EMOJI_PICTO and EMOJI_TAIL were all module-private in wire.js (not exported) and stay that way: wire.js imports the first six for its own internal use (hello parsing, hitOwnerOf, whoIdOf, validFoeRecord, validPose and more) without re-exporting them, and the last three move entirely into nameChatText.js (used only inside its own visibleText, imported by nobody) - the public export contract is exactly what it was before this split, no name newly exposed. No field, bound or behavior changed - mechanical extraction alone. Carried forward unchanged: world309's checkpoint-6 leaf split (socialPartyInGates.js, questShareGates.js, inboundFrameMax.js); world308's checkpoint-5 leaf split (tokenGate.js); world307's checkpoint-4 leaf split (socialRoomLaw.js, partyTravelRates.js, partyCaps.js, partyPoseBounds.js, socialActs.js, accountSweep.js); world306's checkpoint-3 leaf split (worldFrameLimits.js, foesFrameLimits.js, questFrameLimits.js, actHitLimits.js, byteGate.js, chatChannels.js); world305's checkpoint-2 leaf split (closeCodes.js, chatMessage.js, modOrderRates.js, homeWords.js, liveEvents.js, chatPresence.js); world304's checkpoint-1 leaf split (sharedClock.js, poseRateBounds.js, lookConstants.js, poseGeometryBounds.js); world303's live event word `newera` joins LIVE_EVENTS (LIVE_EVENT_RELAY_MIN.newera); an older relay closes a socket that stages it, so deploy the relay before the site. Carried: the ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`; and from world297 (STOREFRONT) a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay.
 // world302: LEGIBLE (2026-10-31, world295, world298 then world299 on its branch, renumbered past main's world295-world301 at the merges; bible/01-Overview/Readability-Arc.md LEGIBLE 3 and LEGIBLE 4; NOT YET DEPLOYED): the relay's files formatted by the one formatter (tools/format.mjs) and net/eliteGates/egFragLaw.js's comma sequence written as two statements - the same behaviour, new bytes (tools/sameProgram.mjs proves every formatted file the same program); world297 STOREFRONT's law is unchanged. Carried from world299 (DRAGON-CELL): its ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`. Carried from world297 (STOREFRONT): a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay (bible/06-Systems/Storefront.md section 10).
 // world301: CACHE-SPREAD (2026-10-31, world300 on its branch, renumbered past EG-MIGHT's world300 at the merge of main; Mac: "no daily cap ... value finds from 5 to 10"; bible/06-Systems/Aurum.md section 3a): net/aurumCacheLaw.js, in the bundle through net/cacheProof.js - a cache gives 5 to 10 Aurum by its hash and the law holds no day's bound. The relay's own words are unchanged: the welcome's `cp` as world299 signs it. Deploy the relay, then the service (acct235), then clients. EG-MIGHT's note (world300, below) stands.
 // world300: EG-MIGHT (2026-10-31, world298 then world299 on its branch, renumbered past LITANY-STAND's world298 and DRAGON-CELL's world299 at the merges of main; the owner: "Address DMG cap in Elite Breach"; bible/11-Multiplayer/Elite-Gates.md section 21.1): a breach member's token's kit might (`mg`, net/mightLaw.js) rides its socket and its admission (net/eliteGates/egMight.js egTokenAtt - it joins the bundle with net/mightLaw.js), its purse grown by it and its share of a body's health by its root; AUDIT POTION-MIGHT: the first entry's might kept, a health potion told (`pot`, EG_POT_RELAY_MIN) and believed on the room's own clock, the receipt's share at the reference. An older relay ignores `mg` and `pot`; deploy it and the account service (acct234) in either order. The rollback floor below stands.   // world299: DRAGON-CELL (2026-10-31, world298 on its branch, renumbered past LITANY-STAND's world298 at the merge of main; from Discord: a player read every dragon's pixel off the omen the relay told the whole world at its landing; the owner chose "Cell-scoped"; bible/11-Multiplayer/Dwarven-Dragon.md DRAGON-CELL, audits/Audit-Dragon-Cell.md and Audit-Dragon-Cell-II.md; NOT YET DEPLOYED, re-hashed in place by both audits, DRAGON-BUDGET and DRAGON-EACH): a watch holds four omens, each seed its own HMAC (net/dragon/dragonSeed.js dragonOmenSeeds) and each a world cell (net/dragon/dragonLaw.js dragonCellOf); on `ask` the relay tells a dragon's omen only to a socket posed within DRAGON_TELL_PX of its cell - judged in a cell room within its cover or in a battle, never a private room - that has stood DRAGON_TELL_DWELL_MS in that cell; a socket not yet stood hears nothing, any other null no sooner than a quiet watch; an `in` reads no omen outside its cover, from a far pose or before its socket has stood; DRAGON-BUDGET (the owner: "Do it"): an account is judged in at most DRAGON_JUDGED_CELLS_MAX cells a watch, the hub's count (DRAGON_INTERNAL_JUDGE); a site is a pixel's centre in its omen's cell (dragonSiteOk); DRAGON-EACH (the owner: "open up the rewards"): a receipt signs its dragon's place (`p`, dragonPlaceOf) and the hub keeps one a dragon of the newest watch; AUDIT DRAGON-CELL III: an ask is charged each cell it could be told of (DRAGON_JUDGED_CELLS_MAX 48, the hub's word `cs`), an `in` its site's cell, and a fight's words reach a passer-by once it is granted the cell. DRAGON_RELAY_MIN 299, DRAGON_BRAIN_MIN 3. CI deploys the relay, then the service (acct233, migration 0203), then clients; in between acct232 pays one dragon a watch, and acct233 refuses a placed receipt it counted (G2). ROLLBACK FLOOR (G2): the service never below acct233 for a week after this relay last minted `p`; world298 and older read the hub's keep by its newest receipt. Carried from world297 (STOREFRONT): its kill fields and rollback floor, now carried on world301's line.
