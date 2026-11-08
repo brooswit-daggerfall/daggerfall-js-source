@@ -324,134 +324,18 @@ export { CHAT_REGION_PREFIX, CHAT_REGION_COUNT, CHAT_BAY_REGIONS, PROVINCE_REGIO
 // update notice asks for. And R3, recorded: a tab that does not claim is refused only while the holder's hub socket is
 // here - one landing in the holder's reconnect gap (a blip, a deploy) is admitted, and the holder's own reconnect is
 // then the refused one, until its player takes the seat back with one press.
-/** ONE-SEAT: the word a superseded tab is closed with - said in the error frame, and the close's reason. */
-export const SEAT_ELSEWHERE = 'online in another tab, window or device';
-// REALM-DOOR (2026-09-29, the field: Gryphoth, "it said my client was outdated ... my character was no longer online"):
-// ONLINE IS THE REALM'S, AT THE DOOR. The realm was the new build's law alone - its boot never takes a local slot online -
-// and neither Worker asked, so a build from before the realm (a tab left open; the desktop app's portable exe and macOS
-// copies, which never update themselves) played online as before, and a character made there after the census froze
-// could never come in. The account service signs whether the character a mint names is one of the account's realm
-// characters (identityToken.js `rc`), and the relay refuses a hello whose token says it is not - in every room, before
-// anything is written - with these words. They are written for the build that meets them: one from before the realm
-// prints a refusal as it stands ("online: ..." on the HUD, "chat: ..." under the chat box) and never retries a policy
-// close; a realm-era tab knows them (systems/realmSaves.js realmDoorShut) and goes to the Online door with the realm's
-// own. A close reason is at most 123 bytes.
-/** REALM-DOOR: the word a hello is refused with when its token names no realm character of its account. */
-export const REALM_DOOR_WORD = 'this game is out of date. Update it to play online (restart the app, or reload the page)';
-/** The hub: the room whose object keeps the social state. The World channel - the one room everyone online is in. */
-export const SOCIAL_ROOM = CHAT_WORLD_ROOM;
-/** Is this key the hub's. */
-export const isSocialRoom = (key) => String(key ?? '') === SOCIAL_ROOM || isHubShard(key);   // SCALE5c: or one of its shards - a hub link's room either way (the relay's shard hands every frame on to the bus)
-/** The most social acts a socket may send a second (a friend request, an invite, a leave); the same strikes as the poses. */
-export const SOCIAL_HZ_MAX = 2;
-/** The most social acts the whole HUB answers a second, every socket together - an act is a few storage reads and writes,
- *  and a room-wide bound is what every other arm carries (AUDIT CHAT A2's law); over it the act is refused with 'busy'. */
-export const SOCIAL_ROOM_HZ_MAX = 64;
-/** The most party poses a socket may send a second; the client sends one a second at most, and only when it changed. */
-export const PARTY_HZ_MAX = 2;
-/** The client's own floor between two party poses, ms (half the relay's rate, so a late one never trips the gate). */
-export const PARTY_SEND_MS = 1000;
-/** TV3 (2026-09-28, bible/06-Systems/Travel-View.md, Mac: "being able to see other players traveling also"; his call:
- *  "Region-wide from the start"): THE TRAVELLER MARK - where a player stands in their REGION, told on the region channel
- *  every online client already holds (`chat:region.N`, CHAT_REGION_PREFIX), kept on the socket's attachment and fanned
- *  to the room. A mark is a map pixel, a byte fraction within it each way, a heading byte, the way they go (foot, horse,
- *  cart, ship) and whether a Travel Options journey drives them - {px, py, fx, fy, h, m, tv}, nothing else: the NAME
- *  is the relay's, off the verified token (`badged`), never the frame's.
- *
- *  THE COST IS THE CADENCE (RELAY-H1's figure: a room awake a whole hour is ~460 GB-s of the free tier's 13,000 a day).
- *  A frame wakes the region's object and it stays in memory a few seconds after, so a cadence under that window keeps a
- *  region awake for as long as anyone in it moves. The floor is TRAV_SEND_MIN_MS, a pixel crossing sends (at the
- *  floor), a standing player refreshes every TRAV_KEEPALIVE_MS, and a client ALONE in its region sends nothing at all
- *  (the room's own join tells it when someone arrives, and the joiner's welcome carries the mark from then on). */
-export const TRAV_SEND_MIN_MS = 10_000;
-/** TV3: a standing player's mark is refreshed this often (ms) - and a mark older than TRAV_STALE_MS is gone, at the
- *  relay's welcome and in the client's book, so a player whose client died mid-road does not stand there for ever. */
-export const TRAV_KEEPALIVE_MS = 120_000;
-export const TRAV_STALE_MS = 300_000;
-/** TV3: the hub's cooldown on one socket's marks - half the client's floor (AUDIT DROPS C1's rule: a gate at exactly
- *  the client's rate drops the honest client's frame on clock skew). */
-export const TRAV_HUB_MIN_MS = TRAV_SEND_MIN_MS / 2;
-/** TV3: the most marks one region room fans a second, every socket together (AUDIT CHAT A2's room-wide law) - and so
- *  the most a client takes in from its region; the most a joiner's welcome carries. */
-export const TRAV_ROOM_HZ_MAX = 20;
-export const TRAV_IN_HZ_MAX = TRAV_ROOM_HZ_MAX;
-export const TRAV_WELCOME_MAX = 256;
-/** TV3: the ways a traveller goes, by the mark's `m`. */
-export const TRAV_MODES = Object.freeze(['foot', 'horse', 'cart', 'ship']);
-/** The client's own floor between two quest shares, ms - QUEST_HZ_MAX's own period (one every ten seconds), so the
- *  client never even tries a send the hub would only drop. */
-export const QUEST_SEND_MS = 10_000;
-/** The most friends an account keeps. */
-export const FRIENDS_MAX = 64;
-/** The most requests an account holds each way, and the most party invites it holds. */
-export const PENDING_MAX = 32;
-/** A party's size. SOC1 shipped Mac's "4 person party system"; PARTY8 (Mac, 2026-09-22: "increase the party limit
- *  to 8") doubles it. Every rate the hub and the client derive from it (PARTY_IN_HZ_MAX, QUEST_IN_HZ_MAX,
- *  QUEST_IN_MIN_MS) follows, and the relay version below moves with it - a party of five is a frame a world93 client
- *  refuses. */
-export const PARTY_MAX = 8;
-/** The most invites one party has outstanding at once. */
-export const PARTY_INVITES_MAX = 8;
-/** How long a party invite stands before it is nothing. */
-export const INVITE_TTL_MS = 120_000;
-/** How long a party seat is kept for a member that went offline - a page refresh, a dropped line - before it lapses. */
-export const PARTY_OFFLINE_MS = 5 * 60 * 1000;
-/** The most tabs (peer ids) one account is named with in a row - an account with more is not one person. */
-export const ACCOUNT_TABS_MAX = 8;
-/** A place name's bound on a party pose (UTF-16 units). */
-export const PARTY_LOC_MAX = 32;
-/** BOUNTY1 (2026-09-28): a party pose's bounties (validPartyPose `bq`) - at most eight rows, each a bounty id in
- *  systems/bounty/bountyBoard.js's shape (day.px.py.slot.level; the wire keeps its own copy of the law, so the relay's bundle
- *  does not reach into the game's systems). */
-export const BOUNTY_POSE_MAX = 8;
-/** BOUNTY-TIER: the highest level a party pose's `lv` carries. */
-export const BOUNTY_POSE_LV_MAX = 99;
-/** LAIR-WORLD (2026-10-26): a town's pixel the world's (worldPixelOk's four digits either side of the Bay's corner), as
- *  bountyBoard.js BOUNTY_ID_RE reads it - a board past the Bay posts too. A relay before it drops such a row: the share is
- *  not taken up, nothing closes. */
-export const BOUNTY_POSE_ID_RE = /^\d{1,7}\.-?\d{1,4}\.-?\d{1,4}\.[0-3]\.\d{1,2}$/;
-/** AUDIT 28: a bounty row's kills (a pack is never more than this) and a paid row's minute (the classic clock). */
-export const BOUNTY_POSE_KILLS_MAX = 99;
-export const BOUNTY_POSE_MINUTE_MAX = 0x7fffffff;
-/** PARTY-BUFFS (2026-09-27): a party pose's live spell effects (validPartyPose `fx`) - at most eight, each a spell
- *  icon, the rounds left and the spell's name, bounded so eight of them are a few hundred bytes. */
-export const PARTY_FX_MAX = 8;
-export const PARTY_FX_NAME_MAX = 24;
-export const PARTY_FX_ROUNDS_MAX = 9999;
-/** A hub error's bound (UTF-16 units) - the hub's refusal of one act, in words. */
-export const SOCIAL_ERROR_MAX = 120;
-/** The map's size in pixels (MapsFile: 1000 x 500) - the Bay's; a party pose's `px`/`py` lie in the world past it
- *  (TV-BEYOND: WORLD_PIXEL_BOUND). */
-export const MAP_PIXELS_X = 1000;
-export const MAP_PIXELS_Y = 500;
-/** Every act a client may send the hub, and what each must name: 'acct' an account, 'peer' a peer, 'target' either one, 'party' a party, '' nothing. */
-export const SOCIAL_ACTS = Object.freeze({
-  'friend.request': 'target', 'friend.accept': 'acct', 'friend.decline': 'acct', 'friend.cancel': 'acct', 'friend.remove': 'acct',
-  'party.invite': 'target', 'party.accept': 'party', 'party.decline': 'party', 'party.leave': '', 'party.kick': 'acct',
-  'party.lead': 'acct',   // PARTY-LEAD (world162): the leader hands the lead to a member
-});
-/** Every note the hub says, as a code the CLIENT puts words to (net/social.js noteText) - the relay writes no chat line. */
-export const NOTE_CODES = Object.freeze(['friend.requested', 'friend.accepted', 'party.invited', 'party.declined', 'party.joined', 'party.left', 'party.kicked', 'party.leader', 'party.lapsed']);
-/** Every frame the hub sends under t:'social'. */
-export const SOCIAL_KINDS = Object.freeze(['state', 'presence', 'party', 'invite', 'note', 'error']);
-
-// AUDIT SOC (2026-09-16, Mac: "Can we do an audit of everything just merged. Just want it to be perfection"): the
-// hub's four lenses found the bounds SOC1 had not written, and they live here beside the ones it had.
-/** AUDIT SOC A1/A8: the least time between two acts of one KIND at the SAME target from one account - a friend
- *  request or a party invite re-sent inside it is 'already asked': nothing written, nothing fanned. The room-wide
- *  chat law bounds what everyone hears; a DIRECTED act costs its target a state frame and a chat line, and a
- *  request/cancel pair measured as a 40x amplifier aimed at one player. */
-export const SOCIAL_REPEAT_MS = 60_000;
-/** AUDIT SOC A3: an account NOBODY'S LIST NAMES - no friends, no request either way, no live invite, no party - is
- *  forgotten this long after it was last seen. "A friend list that forgets people is worse than a kilobyte" stands
- *  for every account a list names; a record no list names dangles nothing when it goes, and without this one script
- *  at the hello gate's rate minted 4.3 million permanent records a day. */
-export const ACCOUNT_IDLE_MS = 30 * 24 * 3600 * 1000;
-/** AUDIT SOC A3/A4: the hub sweeps on an alarm this often, one bounded page of records and of parties per firing
- *  (SWEEP_PAGE, the runtime's batch size), and a page that was full is followed SWEEP_STEP_MS later. */
-export const ACCOUNT_SWEEP_MS = 6 * 3600 * 1000;
-export const SWEEP_STEP_MS = 60_000;
-export const SWEEP_PAGE = 128;
+import { SEAT_ELSEWHERE, REALM_DOOR_WORD, SOCIAL_ROOM, isSocialRoom, SOCIAL_HZ_MAX, SOCIAL_ROOM_HZ_MAX } from './wire/socialRoomLaw.js';
+export { SEAT_ELSEWHERE, REALM_DOOR_WORD, SOCIAL_ROOM, isSocialRoom, SOCIAL_HZ_MAX, SOCIAL_ROOM_HZ_MAX };
+import { PARTY_HZ_MAX, PARTY_SEND_MS, TRAV_SEND_MIN_MS, TRAV_KEEPALIVE_MS, TRAV_STALE_MS, TRAV_HUB_MIN_MS, TRAV_ROOM_HZ_MAX, TRAV_IN_HZ_MAX, TRAV_WELCOME_MAX, TRAV_MODES, QUEST_SEND_MS } from './wire/partyTravelRates.js';
+export { PARTY_HZ_MAX, PARTY_SEND_MS, TRAV_SEND_MIN_MS, TRAV_KEEPALIVE_MS, TRAV_STALE_MS, TRAV_HUB_MIN_MS, TRAV_ROOM_HZ_MAX, TRAV_IN_HZ_MAX, TRAV_WELCOME_MAX, TRAV_MODES, QUEST_SEND_MS };
+import { FRIENDS_MAX, PENDING_MAX, PARTY_MAX, PARTY_INVITES_MAX, INVITE_TTL_MS, PARTY_OFFLINE_MS, ACCOUNT_TABS_MAX, PARTY_LOC_MAX } from './wire/partyCaps.js';
+export { FRIENDS_MAX, PENDING_MAX, PARTY_MAX, PARTY_INVITES_MAX, INVITE_TTL_MS, PARTY_OFFLINE_MS, ACCOUNT_TABS_MAX, PARTY_LOC_MAX };
+import { BOUNTY_POSE_MAX, BOUNTY_POSE_LV_MAX, BOUNTY_POSE_ID_RE, BOUNTY_POSE_KILLS_MAX, BOUNTY_POSE_MINUTE_MAX, PARTY_FX_MAX, PARTY_FX_NAME_MAX, PARTY_FX_ROUNDS_MAX } from './wire/partyPoseBounds.js';
+export { BOUNTY_POSE_MAX, BOUNTY_POSE_LV_MAX, BOUNTY_POSE_ID_RE, BOUNTY_POSE_KILLS_MAX, BOUNTY_POSE_MINUTE_MAX, PARTY_FX_MAX, PARTY_FX_NAME_MAX, PARTY_FX_ROUNDS_MAX };
+import { SOCIAL_ERROR_MAX, MAP_PIXELS_X, MAP_PIXELS_Y, SOCIAL_ACTS, NOTE_CODES, SOCIAL_KINDS } from './wire/socialActs.js';
+export { SOCIAL_ERROR_MAX, MAP_PIXELS_X, MAP_PIXELS_Y, SOCIAL_ACTS, NOTE_CODES, SOCIAL_KINDS };
+import { SOCIAL_REPEAT_MS, ACCOUNT_IDLE_MS, ACCOUNT_SWEEP_MS, SWEEP_STEP_MS, SWEEP_PAGE } from './wire/accountSweep.js';
+export { SOCIAL_REPEAT_MS, ACCOUNT_IDLE_MS, ACCOUNT_SWEEP_MS, SWEEP_STEP_MS, SWEEP_PAGE };
 /** AUDIT SOC B3: the client's gate on social frames COMING IN, per room - CHAT-G's law, again: the relay is the
  *  player's choice, and a frame it pushes faster than an honest hub could is not the port's. An honest hub spends at
  *  most its room budget in derived frames (SOCIAL_ROOM_HZ_MAX), and the hello gate's rate in presence, so this admits
@@ -1217,7 +1101,7 @@ export const KEEPALIVE_FAN_MS = HEARTBEAT_MS / 2;
  *  is deployed by CI and the relay by hand, so a skew between them is the ordinary state of a release day, and until
  *  now nothing on either end could see it. */
 // Integrated Arena spectator visibility with staff teleport, stable boat identity and private ownership; deploy relay before clients.
-export const RELAY_VERSION = 'world306';   // world306 (DFO-77 WIRE-SPLIT checkpoint 3, 2026-11-07, NOT YET DEPLOYED): src/net/wire/worldFrameLimits.js, foesFrameLimits.js, questFrameLimits.js, actHitLimits.js, byteGate.js and chatChannels.js JOIN THE BUNDLE - world-room memory/frame bounds and TTLs, foes/own-lane frame bounds and frameCap, the quest-share frame's cap and rate bounds, hit/action frame rate and byte bounds, the generic byteGate/floorGate rate-limiter primitives, and the region/language/trade/lfg chat channel constants moved out of this file's own text into their own leaf modules, re-exported here so every import path and export name is unchanged; wire.js imports all six where the extracted code used to stand. No field, bound or behavior changed - mechanical extraction alone. Carried forward unchanged: world305's checkpoint-2 leaf split (closeCodes.js, chatMessage.js, modOrderRates.js, homeWords.js, liveEvents.js, chatPresence.js); world304's checkpoint-1 leaf split (sharedClock.js, poseRateBounds.js, lookConstants.js, poseGeometryBounds.js); world303's live event word `newera` joins LIVE_EVENTS (LIVE_EVENT_RELAY_MIN.newera); an older relay closes a socket that stages it, so deploy the relay before the site. Carried: the ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`; and from world297 (STOREFRONT) a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay.
+export const RELAY_VERSION = 'world307';   // world307 (DFO-77 WIRE-SPLIT checkpoint 4, 2026-11-08, NOT YET DEPLOYED): src/net/wire/socialRoomLaw.js, partyTravelRates.js, partyCaps.js, partyPoseBounds.js, socialActs.js and accountSweep.js JOIN THE BUNDLE - the hub room's identity and the ONE-SEAT/REALM-DOOR refusal words, the party-pose/traveller-mark/quest-share send rates, the friend-list and party-size/invite/seat bounds, a party pose's bounty-share and live-buff payload bounds, the hub's act/note/frame vocabulary and map-pixel size, and the hub's act-repeat cooldown and idle-account sweep bounds - moved out of this file's own text into their own leaf modules, re-exported here so every import path and export name is unchanged; wire.js imports all six where the extracted code used to stand, right after the SOC1 section's own whole-system narrative (which stays here, since it still documents content both moved and not-yet-moved - the social/party/quest rate GATES just past this point, which call tokenGate, defined later in this same file, are deliberately left in place this checkpoint to avoid a backward import from a leaf module into wire.js itself). No field, bound or behavior changed - mechanical extraction alone. Carried forward unchanged: world306's checkpoint-3 leaf split (worldFrameLimits.js, foesFrameLimits.js, questFrameLimits.js, actHitLimits.js, byteGate.js, chatChannels.js); world305's checkpoint-2 leaf split (closeCodes.js, chatMessage.js, modOrderRates.js, homeWords.js, liveEvents.js, chatPresence.js); world304's checkpoint-1 leaf split (sharedClock.js, poseRateBounds.js, lookConstants.js, poseGeometryBounds.js); world303's live event word `newera` joins LIVE_EVENTS (LIVE_EVENT_RELAY_MIN.newera); an older relay closes a socket that stages it, so deploy the relay before the site. Carried: the ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`; and from world297 (STOREFRONT) a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay.
 // world302: LEGIBLE (2026-10-31, world295, world298 then world299 on its branch, renumbered past main's world295-world301 at the merges; bible/01-Overview/Readability-Arc.md LEGIBLE 3 and LEGIBLE 4; NOT YET DEPLOYED): the relay's files formatted by the one formatter (tools/format.mjs) and net/eliteGates/egFragLaw.js's comma sequence written as two statements - the same behaviour, new bytes (tools/sameProgram.mjs proves every formatted file the same program); world297 STOREFRONT's law is unchanged. Carried from world299 (DRAGON-CELL): its ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`. Carried from world297 (STOREFRONT): a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay (bible/06-Systems/Storefront.md section 10).
 // world301: CACHE-SPREAD (2026-10-31, world300 on its branch, renumbered past EG-MIGHT's world300 at the merge of main; Mac: "no daily cap ... value finds from 5 to 10"; bible/06-Systems/Aurum.md section 3a): net/aurumCacheLaw.js, in the bundle through net/cacheProof.js - a cache gives 5 to 10 Aurum by its hash and the law holds no day's bound. The relay's own words are unchanged: the welcome's `cp` as world299 signs it. Deploy the relay, then the service (acct235), then clients. EG-MIGHT's note (world300, below) stands.
 // world300: EG-MIGHT (2026-10-31, world298 then world299 on its branch, renumbered past LITANY-STAND's world298 and DRAGON-CELL's world299 at the merges of main; the owner: "Address DMG cap in Elite Breach"; bible/11-Multiplayer/Elite-Gates.md section 21.1): a breach member's token's kit might (`mg`, net/mightLaw.js) rides its socket and its admission (net/eliteGates/egMight.js egTokenAtt - it joins the bundle with net/mightLaw.js), its purse grown by it and its share of a body's health by its root; AUDIT POTION-MIGHT: the first entry's might kept, a health potion told (`pot`, EG_POT_RELAY_MIN) and believed on the room's own clock, the receipt's share at the reference. An older relay ignores `mg` and `pot`; deploy it and the account service (acct234) in either order. The rollback floor below stands.   // world299: DRAGON-CELL (2026-10-31, world298 on its branch, renumbered past LITANY-STAND's world298 at the merge of main; from Discord: a player read every dragon's pixel off the omen the relay told the whole world at its landing; the owner chose "Cell-scoped"; bible/11-Multiplayer/Dwarven-Dragon.md DRAGON-CELL, audits/Audit-Dragon-Cell.md and Audit-Dragon-Cell-II.md; NOT YET DEPLOYED, re-hashed in place by both audits, DRAGON-BUDGET and DRAGON-EACH): a watch holds four omens, each seed its own HMAC (net/dragon/dragonSeed.js dragonOmenSeeds) and each a world cell (net/dragon/dragonLaw.js dragonCellOf); on `ask` the relay tells a dragon's omen only to a socket posed within DRAGON_TELL_PX of its cell - judged in a cell room within its cover or in a battle, never a private room - that has stood DRAGON_TELL_DWELL_MS in that cell; a socket not yet stood hears nothing, any other null no sooner than a quiet watch; an `in` reads no omen outside its cover, from a far pose or before its socket has stood; DRAGON-BUDGET (the owner: "Do it"): an account is judged in at most DRAGON_JUDGED_CELLS_MAX cells a watch, the hub's count (DRAGON_INTERNAL_JUDGE); a site is a pixel's centre in its omen's cell (dragonSiteOk); DRAGON-EACH (the owner: "open up the rewards"): a receipt signs its dragon's place (`p`, dragonPlaceOf) and the hub keeps one a dragon of the newest watch; AUDIT DRAGON-CELL III: an ask is charged each cell it could be told of (DRAGON_JUDGED_CELLS_MAX 48, the hub's word `cs`), an `in` its site's cell, and a fight's words reach a passer-by once it is granted the cell. DRAGON_RELAY_MIN 299, DRAGON_BRAIN_MIN 3. CI deploys the relay, then the service (acct233, migration 0203), then clients; in between acct232 pays one dragon a watch, and acct233 refuses a placed receipt it counted (G2). ROLLBACK FLOOR (G2): the service never below acct233 for a week after this relay last minted `p`; world298 and older read the hub's keep by its newest receipt. Carried from world297 (STOREFRONT): its kill fields and rollback floor, now carried on world301's line.
