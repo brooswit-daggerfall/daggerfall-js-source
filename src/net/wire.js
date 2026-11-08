@@ -261,220 +261,18 @@ import { LIVE_EVENTS, EVENT_HZ_MAX, EVENT_KEY, validLiveEvent } from './wire/liv
 export { LIVE_EVENTS, EVENT_HZ_MAX, EVENT_KEY, validLiveEvent };
 import { CHAT_STRIKES_MAX, CHAT_SOCKETS_MAX, CHAT_HELLO_HZ_MAX, CHAT_ROSTER_MAX, CHAT_ROOM_HZ_MAX, CHAT_WORLD_ROOM } from './wire/chatPresence.js';
 export { CHAT_STRIKES_MAX, CHAT_SOCKETS_MAX, CHAT_HELLO_HZ_MAX, CHAT_ROSTER_MAX, CHAT_ROOM_HZ_MAX, CHAT_WORLD_ROOM };
-/** The largest world frame the room stores (UTF-16 units) - WORLD1; anything else keeps MAX_FRAME_BYTES. */
-export const WORLD_FRAME_MAX = 512 * 1024;
-/** AUDIT WORLD6a B3: a BUILDING's memory is a shelf or two and a handful of doors (a shop shelf measured at 2-4 KB;
- *  a whole shop single-digit KB), and the namespace of buildings is 10^18 names an attacker may fill for
- *  WORLD_TTL_MS each - so an interior room stores this much and no more, at both ends. */
-export const WORLD_FRAME_MAX_INTERIOR = 64 * 1024;
-/** The world-frame cap a ROOM earns once its key is known: an interior's, else the dungeon's. */
-export const worldFrameMaxFor = (key) => (String(key ?? '').startsWith('interior:') ? WORLD_FRAME_MAX_INTERIOR : WORLD_FRAME_MAX);
-/** AUDIT WORLD6a B7: a context's mark on the memory it publishes (AUDIT WORLD B1) - `Math.random().toString(36)
- *  .slice(2)` could be ONE character, and a collision refused the room's memory in silence; twelve base-36 digits
- *  of the clock and the roll, always. */
-export const mintSharedStamp = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10).padEnd(8, '0')}`;
-/** The least time between two of one host's world frames, ms; a sooner one is dropped. */
-export const WORLD_MIN_MS = 5000;
-/** The room's storage chunk for a world: under 128 KiB, a key-value-backed Durable Object's most for a value (this Room is
- *  SQLite-backed - server/wrangler.toml v1 - and holds 2 MB a value; AUDIT WB12d S2: a court's fight record is one). */
-export const WORLD_CHUNK = 96 * 1024;
-/** How a world frame begins on the wire - the one frame admitted past MAX_FRAME_BYTES, told before any parse. */
-export const WORLD_PREFIX = '{"t":"world"';
-/** A world room's memory is forgotten this long after the room last drained, unless someone came back (AUDIT WORLD A3). */
-export const WORLD_TTL_MS = 30 * 24 * 3600 * 1000;
-/** INSTANCES (bible/11-Multiplayer/Instances.md): an instance's memory is forgotten this long after its room last drained.
- *  The public world is a bounded set of places; instances are a character's and a quest's, so they are not - and past
- *  RESPAWN-30's half-hour a room's foes and containers are back anyway. A quest that ends never keys its room again
- *  (net/instanceRoom.js, the epoch), so what it remembered goes with this clock. */
-export const INSTANCE_TTL_MS = 7 * 24 * 3600 * 1000;
-/** The memory's clock for a world room `key`: an instance's own, every other room's WORLD_TTL_MS. */
-export const worldTtlMsFor = (key) => (isInstanceRoom(key) ? INSTANCE_TTL_MS : WORLD_TTL_MS);
-/** WORLD8 (Mac: "I would like dungeons and the world to respawn every hour"): THE HOUR'S RESPAWN - a foe of the
- *  room's layout dead this long, and a container the room emptied this long ago, come back: the foe rebuilt fresh at
- *  its marker by the host (the stream then says so), the container this client's own roll again. The stamps are the
- *  relay's clock (a wall millisecond, the shared clock's own), on the memory's records and on every act; a record
- *  with no stamp (a memory written before WORLD8) is applied as it stands. RESPAWN-30 (2026-10-14, Mac: "Reduce dungeon
- *  cooldown from 1 hour to 30 minutes" - "I meant the chest and foe respawn"): half an hour, the zone's halls' and a Super
- *  dungeon's (systems/dungeon/dungeonRespawn.js - a normal dungeon keeps its twenty minutes and an elite one its forty). */
-export const RESPAWN_MS = 30 * 60 * 1000;
-/** WORLD8: whether a stamp is past RESPAWN_MS by `nowMs` - false for no stamp, no clock (offline), or a stamp ahead. */
-export const respawnDue = (stampMs, nowMs) => Number.isFinite(stampMs) && Number.isFinite(nowMs) && nowMs - stampMs >= RESPAWN_MS;
-/** WORLD2: the largest foes frame (UTF-16 units) - the host's live foes, a delta a few times a second. */
-export const FOES_FRAME_MAX = 64 * 1024;
-/** WORLD2: foes frames a second at most, on their own bucket (a stream beside the poses, never starving them). */
-export const FOES_HZ_MAX = 12;
-/** How a foes frame begins on the wire - the other frame admitted past MAX_FRAME_BYTES, told before any parse. */
-export const FOES_PREFIX = '{"t":"foes"';
-/** OWN1 (2026-09-26, Mac: "Dungeons and buildings"): a world room's SECOND lane - any hello'd socket's OWN foes (a
- *  building's every foe, a dungeon's quest foes shared with a party), streamed as a cell's are, beside the host's. Told
- *  by its prefix before the parse and capped as the foes frame is. */
-export const OWN_PREFIX = '{"t":"own"';
-/** The cap a frame's PREFIX earns before any parse (WORLD1/WORLD2): a world frame WORLD_FRAME_MAX, a foes frame
- *  FOES_FRAME_MAX, anything else MAX_FRAME_BYTES; the type keeps the cap after the parse (AUDIT WORLD A2). */
-export function frameCap(text) { return text.startsWith(WORLD_PREFIX) ? WORLD_FRAME_MAX : text.startsWith(FOES_PREFIX) || text.startsWith(OWN_PREFIX) ? FOES_FRAME_MAX : text.startsWith(QUEST_PREFIX) ? QUEST_FRAME_MAX : MAX_FRAME_BYTES; }   // OWN1: the own lane's cap is the foes frame's
-/** AUDIT WORLD2 A5: a room's foes fan spends this many bytes a second - the frame's size times its listeners; one host
- *  at FOES_HZ_MAX and FOES_FRAME_MAX into SOCKETS_MAX listeners would have been 191 MiB/s out of one object. */
-export const FOES_ROOM_BYTES_PER_S = 4 * 1024 * 1024;
-/** FOES-FIRST (2026-10-21, bible/11-Multiplayer/Scale-Arc.md FOES-FIRST): THE FULL FRAMES' RESERVE in the room's foes
- *  budget (and the own lane's). Every frame spent one bucket alike, so in a crowded cell the small deltas, every FOES_MS
- *  from every owner, kept it below what a FULL frame's fan costs, and the full frames - the sweep, the grants, the
- *  sites sprung, the handovers - were the ones dropped: 1.2% of them got through a 30-owner, 60-socket cell
- *  (tools/foesFirstBench.mjs, over the real Room; 100% now). A delta now spends the bucket down to this and no
- *  further; a frame that goes FIRST (a full frame, at most once each FOES_FIRST_MS a sender, or the first frame of a
- *  sender unheard for FOES_UNHEARD_MS) may spend it and borrow as much again (floorGate's floor at minus this). A
- *  quarter of the budget: a full fan of up to twice this (2 MiB - a 16 KiB frame to 128 listeners) goes straight into
- *  a room the deltas hold at the reserve, the deltas keep three quarters of the burst, and the deepest debt a full
- *  frame leaves is a quarter of a second of the rate, so the room's bytes a second stay at the budget on average. */
-export const FOES_FULL_RESERVE = FOES_ROOM_BYTES_PER_S / 4;
-
-/** QUEST1 (2026-09-20, revised): sharing an accepted quest with the party - systems/quest/questShare.js's own envelope
- *  (Quest.getSaveData()'s shape). First measured at "a few hundred bytes to a few KB for most quests" - wrong in
- *  practice: a quest with several resources and a handful of full-text messages routinely runs past
- *  MAX_FRAME_BYTES (16 KiB), which a live report caught ("the quest is too complex to share" on an ordinary side
- *  quest, not an edge case). Given its own bigger cap instead, same reasoning FOES_FRAME_MAX gets one over
- *  MAX_FRAME_BYTES - and its OWN isolated arm in the pre-parse oversized-frame gate (_message, server/src/index.js),
- *  built separately from the WORLD_PREFIX/FOES_PREFIX one rather than folded into it: that arm's own law is
- *  world-room-shaped throughout (host-only frames, a cell's stream ingress budget) and none of that applies to a
- *  hub-scoped, per-party frame, so a quest frame is metered and capped on its own before falling through to the
- *  same parse+dispatch the ordinary path already has for `m.t === 'quest'`.
- *  Hub-scoped like 'social'/'party', not world-room-scoped like 'foes'/'act', because party members sharing a quest
- *  may not be standing in the same room at all - the one thing this act needs from the hub is "who is in my party
- *  right now", which the hub already tracks for the party pose view. A deliberate, rare, one-off player action, not
- *  a stream: QUEST_HZ_MAX is a full order of magnitude under even SOCIAL_HZ_MAX.
- *  It also does NOT use the generic social-act shape (whose validator is deliberately a closed
- *  {k, acct?, peer?, party?} set with no room for a payload field, AUDIT SOC B11) - it is its own top-level frame,
- *  same reasoning 'party' (the pose) already gets one instead of riding inside 'social'. */
-/** The quest-share frame's own cap - FOES_FRAME_MAX's own scale, not MAX_FRAME_BYTES's: a quest's own save-data
- *  envelope (many resources, several full-text messages) is a state dump, not a chat line. */
-export const QUEST_FRAME_MAX = 64 * 1024;
-/** How a quest-share frame begins on the wire - same fast-prefix law as WORLD_PREFIX/FOES_PREFIX. */
-export const QUEST_PREFIX = '{"t":"quest"';
-/** Quest shares a socket may send a second, hub-side and at home - one player's deliberate click, never a stream. */
-export const QUEST_HZ_MAX = 0.1;
-/** The hub's own per-room bound on quest-share acts, the same shape SOCIAL_ROOM_HZ_MAX gives every other hub act. */
-export const QUEST_ROOM_HZ_MAX = 8;
-/** The longest a quest's own display name may run (UTF-16 units) - a party-chat note's bound on the words around it. */
-export const QUEST_NAME_MAX = 80;
-/** AUDIT WORLD2 A6: the hits a room forwards onto its host's one socket a second, all joiners together. */
-export const HIT_ROOM_HZ_MAX = 60;
-/** AUDIT WORLD2 A6: a joiner's own hits a second, at home - the pose bucket's headroom over the client's POSE_HZ (10),
- *  so a blow never starves the joiner's poses at the relay and an over-rate blow is refused to its caller. */
-export const HIT_HZ_MAX = 10;
-/** WORLD3: the action frames a room fans a second, all senders together - a door, a lever, a platform moved. */
-export const ACT_ROOM_HZ_MAX = 30;
-/** AUDIT WORLD3 A1: a room's act fan spends this many bytes a second - the frame's size times its listeners, the
- *  same law AUDIT WORLD2 A5 wrote for the foes fan. Counting FRAMES alone left the cost unbounded in bytes: six
- *  hello'd sockets sending the largest act frame at their own rate is 119.6 MiB/s out of one Durable Object, 30x
- *  the foes fan's ceiling. A door's honest traffic is a few kilobytes a second even in a full room, so this sits
- *  well above every real cascade and far below the hole. */
-export const ACT_ROOM_BYTES_PER_S = 1024 * 1024;
-/** SLAM13 (2026-09-16, AUDIT SLAM A1): ONE SENDER'S SHARE OF THE ACT FAN. SLAM11 made the room's act bucket borrow so
- *  a big door lands whole - and a borrowing bucket is a bucket one sender can drive into debt on purpose: a modified
- *  client sending the largest act (MAX_FRAME_BYTES) to a full room charged 16 KiB x 255 = 4 MiB against a 1 MiB rate,
- *  four seconds of debt per frame, at ACT_HZ_MAX. Everyone else's doors, levers and chests were refused for as long as
- *  it kept it up. So a sender's fan is charged to ITS OWN borrowing bucket first, at a sixteenth of the room's rate,
- *  and only a frame its own bucket admits is charged to the room's: sixteen honest senders fill the room's rate
- *  exactly, one flooder can hold at most a sixteenth of it, and an honest door (a few KiB to a room) still lands
- *  whole and at once. */
-export const ACT_SENDER_BYTES_PER_S = ACT_ROOM_BYTES_PER_S / 16;
-/** AUDIT WORLD6b-iii(c) C3: a DESTINATION's HIT bytes a second (AUDIT 68, beside the destination's frame funnel) - the hit frame
- *  carries a corpse's GRANT since WORLD6b-iii(c) (up to a frame's worth of items), so the arm that was a 150-byte control
- *  channel is a bulk one and counts its bytes as the foes and the acts do (AUDIT WORLD3 A1's law); over it a blow is dropped, nobody struck. */
-export const HIT_ROOM_BYTES_PER_S = 256 * 1024;
-/** WORLD3: a client's action frames a second - a click's worth, on their own bucket at the relay (a door never
- *  starves a pose) and refused to the caller at home past it. */
-export const ACT_HZ_MAX = 5;
-/** A byte budget: `rate` bytes a second, a second's worth at most; passes when the cost fits, spending it. */
-/** A byte bucket of `rate` a second.
- *
- *  SLAM11 (2026-09-16, AUDIT SLAM): `borrow`. The bucket is CAPPED at `rate`, so without it a single charge larger than
- *  `rate` can never pass - not slowly, NEVER, however long the caller waits - and three arms charged a whole fan
- *  (`frame x listeners`) indivisibly. The dungeon's memory push at 200 players with a 100 KiB memory was 19.5 MiB
- *  against a 4 MiB cap: 0 of 199 sockets were ever handed the room's memory, it latched nothing and retried the same
- *  unpayable sum on every publish, and doors, levers and emptied containers silently never synced. The act fan had
- *  the same cliff at ~5 KiB while `actFrameFits` told its author 16 KiB would land.
- *
- *  With `borrow`, a frame passes when the bucket is not IN DEBT (`bytes >= 0`) and takes the bucket negative by
- *  whatever it costs; nothing else passes until the rate has repaid the debt. The RATE law holds on average, the
- *  debt is bounded by one fan (nothing passes while negative), and a must-deliver fan lands whole rather than
- *  never. It is for arms whose frame MUST reach everyone and comes rarely - the memory, a door - and NOT for a
- *  continuous stream like the foes, where one oversized fan would block the next second of frames and dropping
- *  the frame whole is the kinder failure (the next full frame heals it). */
-export function byteGate(bucket, nowMs, cost, rate, borrow = false) {
-  const b = bucket ?? { bytes: rate, at: nowMs };
-  const bytes = Math.min(rate, b.bytes + Math.max(0, ((nowMs - b.at) / 1000) * rate));
-  if (borrow ? bytes < 0 : bytes < cost) return { bucket: { bytes, at: nowMs }, pass: false };
-  return { bucket: { bytes: bytes - cost, at: nowMs }, pass: true };
-}
-/** FOES-FIRST (2026-10-21): byteGate's bucket spent down to a FLOOR - passes when the cost leaves at least `floor`,
- *  spending it. A floor of 0 is byteGate's own law; a positive one holds a reserve back from this caller; a negative
- *  one lets it borrow that far and no further, so the debt is bounded by the floor (byteGate's `borrow` bounds it by
- *  the frame's own cost, which a stream cannot afford - SLAM11) and the rate holds on average. The room's foes fan
- *  asks it with FOES_FULL_RESERVE either way round (server/src/index.js `_foesFan`). The refill is byteGate's own: asked
- *  for nothing, it answers the bucket refilled to now, whatever it holds. */
-export function floorGate(bucket, nowMs, cost, rate, floor) {
-  const held = byteGate(bucket, nowMs, 0, rate).bucket;
-  if (held.bytes - cost < floor) return { bucket: held, pass: false };
-  return { bucket: { bytes: held.bytes - cost, at: nowMs }, pass: true };
-}
-/** CHAT-CHAN (2026-09-23, kurkku: "regional chat that everyone in the region can see (so players in Wayrest see
- *  messages from other players in Wayrest and so on)"): A REGION IS A CHANNEL of its own, one room per Daggerfall region
- *  - the politic map's 62 (formats/mapsFile.js REGION_NAMES; the region a pixel belongs to is the POLITIC map's word,
- *  PlayerGPS.CurrentRegionIndex's). The client joins the room of the region it stands in and moves with it. A room per
- *  region rather than a region field on the hub's lines: the relay's whole machinery for a channel - the roster (who is
- *  in Wayrest), the badges, the mute, the rate, the room's budget - is a room's, and a region room is that machinery
- *  with nothing new in it. */
-export const CHAT_REGION_PREFIX = 'chat:region.';
-/** WW-R (2026-10-24, bible/03-World/World-Wide.md WW-R): the Bay's 62 and the provinces' nine past it - formats/mapsTables.js
- *  REGION_NAMES' length (pinned equal; not imported: this file is the relay's, and its graph stays as it is). */
-export const CHAT_REGION_COUNT = 71;
-/** WW-R: the Bay's own regions' channels, every relay's. */
-export const CHAT_BAY_REGIONS = 62;
-/** WW-R: the first relay that opens a province's channel - an older one refuses the key; a client on one keeps its region
- *  tab off past the Bay. */
-export const PROVINCE_REGIONS_RELAY_MIN = WORLD_WIDE_RELAY_MIN;   // AUDIT TESA II Z2: the world-wide relay's one number
-export const relaySupportsProvinceRegions = relaySupportsWorldWide;
-/** The region's channel key, or null for an index the politic map does not have - WW-R: or a province's past the Bay where
- *  the relay opens none (`provincesOk` false: an older relay's). */
-export const chatRegionRoom = (index, provincesOk = true) => (Number.isInteger(index) && index >= 0 && index < (provincesOk ? CHAT_REGION_COUNT : CHAT_BAY_REGIONS) ? `${CHAT_REGION_PREFIX}${index}` : null);
-/** CHAT-LANG (2026-10-11, the players: "More chat channels per-language"): A LANGUAGE IS A CHANNEL of its own, the
- *  region's shape - one room per language, everyone who chose it in it wherever they stand, the World channel's whole
- *  machinery (the roster, the badges, the mute, the rate, the room's budget) with nothing new in it. A player holds at
- *  most one (the Language tab, net/chat.js), chosen by them (`chatLang`, ui prefs) - never guessed from the browser.
- *  Keyed by the language's ISO 639-1 code, named in its own tongue. */
-export const CHAT_LANG_PREFIX = 'chat:lang.';
-export const CHAT_LANGS = Object.freeze({
-  en: 'English', de: 'Deutsch', fr: 'Fran\u00e7ais', es: 'Espa\u00f1ol', pt: 'Portugu\u00eas', it: 'Italiano', nl: 'Nederlands',
-  pl: 'Polski', ru: '\u0420\u0443\u0441\u0441\u043a\u0438\u0439', fi: 'Suomi', sv: 'Svenska', tr: 'T\u00fcrk\u00e7e', ja: '\u65e5\u672c\u8a9e', zh: '\u4e2d\u6587', ko: '\ud55c\uad6d\uc5b4',
-});
-/** The language's channel key, or null for a code the table does not have. */
-export const chatLangRoom = (code) => (typeof code === 'string' && Object.hasOwn(CHAT_LANGS, code) ? `${CHAT_LANG_PREFIX}${code}` : null);
-/** CHAT-TRADE (2026-10-14, Mac: "New channels: Trading, LFG"): THE TRADE AND LFG CHANNELS - the language channel's
- *  shape, one room each, everyone who JOINED it in it wherever they stand, the World channel's whole machinery (the
- *  roster, the badges, the mute, the rate, the room's budget) with nothing new in it. A player is in neither until they
- *  join (`/join trade`, the Settings' Chat card - `chatTrade`, `chatLfg`), so the tab bar holds none of their tabs and no
- *  socket is held for them until then. Unsharded: a room only those who chose it are in is a region's size. */
-export const CHAT_TRADE_ROOM = 'chat:trade';
-export const CHAT_LFG_ROOM = 'chat:lfg';
-/** Every channel the relay will open (AUDIT CHAT A1: a whitelist - a later tab is a later entry, and nothing else is a
- *  channel). CHAT-CHAN: the world channel and the 62 region channels, enumerated, so the whitelist stays a list.
- *  CHAT-LANG: and the language channels, one per CHAT_LANGS row (unsharded - a language's room is a region's size).
- *  CHAT-TRADE: and the Trade and LFG channels. */
-export const CHAT_ROOMS = Object.freeze(new Set([CHAT_WORLD_ROOM, ...Array.from({ length: CHAT_REGION_COUNT }, (_, i) => chatRegionRoom(i)), ...HUB_SHARD_ROOMS, ...REGION_SHARD_ROOMS, ...Object.keys(CHAT_LANGS).map(chatLangRoom), CHAT_TRADE_ROOM, CHAT_LFG_ROOM]));   // SCALE5c: and the hub's shards (net/hubShards.js); part two: and each region's
-/** CHAT-CHAN: the channels a LINE may name inside a room (`{t:'chat', text, ch}`). A party's line is said on the hub
- *  link and heard by the party's members alone; a line naming anything else is refused whole - it is never allowed to
- *  fall through to the room's own fan, where a party line said to an old or a confused relay would reach everyone. */
-export const CHAT_LINE_CHANNELS = Object.freeze(['party', 'guild', 'staff']);   // GUILD1c: a guild's line, said on the hub link and heard by the guild's members online alone   // STAFF-PANEL5-FREEZE: a staff chat thread's nudge, said on the hub link by its player and heard by the thread's members alone (server/src/staffFreeze.js) - the line itself is the account service's
-/** CHAT-CHAN: the hub's budget for PARTY lines, lines a second across every party - apart from CHAT_ROOM_HZ_MAX,
- *  which AUDIT CHAT A2 priced for a line whose fan is EVERYONE online. A party line's fan is its party (PARTY_MAX seats,
- *  their tabs), so priced out of the World's budget one talkative party would silence the World channel, and a busy
- *  World channel every party. The sender's own gate (chatGate) bounds each party line's socket as it bounds any line.
- *  The client gates party lines coming in on this number too (partyChatInGate): an honest hub never delivers more. */
-export const PARTY_CHAT_ROOM_HZ_MAX = 40;
-/** GUILD1c: the hub's budget for GUILD lines, lines a second across every guild - PARTY_CHAT_ROOM_HZ_MAX's reason: a
- *  guild's fan is its members online, priced apart from the World's everyone and from the parties'. The client gates
- *  guild lines coming in on this number too (guildChatInGate). */
-export const GUILD_CHAT_ROOM_HZ_MAX = 40;
+import { WORLD_FRAME_MAX, WORLD_FRAME_MAX_INTERIOR, worldFrameMaxFor, mintSharedStamp, WORLD_MIN_MS, WORLD_CHUNK, WORLD_PREFIX, WORLD_TTL_MS, INSTANCE_TTL_MS, worldTtlMsFor, RESPAWN_MS, respawnDue } from './wire/worldFrameLimits.js';
+export { WORLD_FRAME_MAX, WORLD_FRAME_MAX_INTERIOR, worldFrameMaxFor, mintSharedStamp, WORLD_MIN_MS, WORLD_CHUNK, WORLD_PREFIX, WORLD_TTL_MS, INSTANCE_TTL_MS, worldTtlMsFor, RESPAWN_MS, respawnDue };
+import { FOES_FRAME_MAX, FOES_HZ_MAX, FOES_PREFIX, OWN_PREFIX, frameCap, FOES_ROOM_BYTES_PER_S, FOES_FULL_RESERVE } from './wire/foesFrameLimits.js';
+export { FOES_FRAME_MAX, FOES_HZ_MAX, FOES_PREFIX, OWN_PREFIX, frameCap, FOES_ROOM_BYTES_PER_S, FOES_FULL_RESERVE };
+import { QUEST_FRAME_MAX, QUEST_PREFIX, QUEST_HZ_MAX, QUEST_ROOM_HZ_MAX, QUEST_NAME_MAX } from './wire/questFrameLimits.js';
+export { QUEST_FRAME_MAX, QUEST_PREFIX, QUEST_HZ_MAX, QUEST_ROOM_HZ_MAX, QUEST_NAME_MAX };
+import { HIT_ROOM_HZ_MAX, HIT_HZ_MAX, ACT_ROOM_HZ_MAX, ACT_ROOM_BYTES_PER_S, ACT_SENDER_BYTES_PER_S, HIT_ROOM_BYTES_PER_S, ACT_HZ_MAX } from './wire/actHitLimits.js';
+export { HIT_ROOM_HZ_MAX, HIT_HZ_MAX, ACT_ROOM_HZ_MAX, ACT_ROOM_BYTES_PER_S, ACT_SENDER_BYTES_PER_S, HIT_ROOM_BYTES_PER_S, ACT_HZ_MAX };
+import { byteGate, floorGate } from './wire/byteGate.js';
+export { byteGate, floorGate };
+import { CHAT_REGION_PREFIX, CHAT_REGION_COUNT, CHAT_BAY_REGIONS, PROVINCE_REGIONS_RELAY_MIN, relaySupportsProvinceRegions, chatRegionRoom, CHAT_LANG_PREFIX, CHAT_LANGS, chatLangRoom, CHAT_TRADE_ROOM, CHAT_LFG_ROOM, CHAT_ROOMS, CHAT_LINE_CHANNELS, PARTY_CHAT_ROOM_HZ_MAX, GUILD_CHAT_ROOM_HZ_MAX } from './wire/chatChannels.js';
+export { CHAT_REGION_PREFIX, CHAT_REGION_COUNT, CHAT_BAY_REGIONS, PROVINCE_REGIONS_RELAY_MIN, relaySupportsProvinceRegions, chatRegionRoom, CHAT_LANG_PREFIX, CHAT_LANGS, chatLangRoom, CHAT_TRADE_ROOM, CHAT_LFG_ROOM, CHAT_ROOMS, CHAT_LINE_CHANNELS, PARTY_CHAT_ROOM_HZ_MAX, GUILD_CHAT_ROOM_HZ_MAX };
 
 // SOC1 (2026-09-16, Mac: "A social button next to the chat UI ... friend other users, see if they are online/last
 // online + be able to invite friends or other individuals to the new 4 person party system"): THE HUB'S LAW.
@@ -1419,7 +1217,7 @@ export const KEEPALIVE_FAN_MS = HEARTBEAT_MS / 2;
  *  is deployed by CI and the relay by hand, so a skew between them is the ordinary state of a release day, and until
  *  now nothing on either end could see it. */
 // Integrated Arena spectator visibility with staff teleport, stable boat identity and private ownership; deploy relay before clients.
-export const RELAY_VERSION = 'world305';   // world305 (DFO-77 WIRE-SPLIT checkpoint 2, 2026-11-05, NOT YET DEPLOYED): src/net/wire/closeCodes.js, chatMessage.js, modOrderRates.js, homeWords.js, liveEvents.js and chatPresence.js JOIN THE BUNDLE - close codes, chat message shape/rate, server-line/mute/DM/renown/guild order rates, home words, live events and chat presence bounds moved out of this file's own text into their own leaf modules, re-exported here so every import path and export name is unchanged; wire.js imports all six where the extracted code used to stand (after this file's own homeLaw.js import, so it does not re-walk). No field, bound or behavior changed - mechanical extraction alone. Carried forward unchanged: world304's checkpoint-1 leaf split (sharedClock.js, poseRateBounds.js, lookConstants.js, poseGeometryBounds.js); world303's live event word `newera` joins LIVE_EVENTS (LIVE_EVENT_RELAY_MIN.newera); an older relay closes a socket that stages it, so deploy the relay before the site. Carried: the ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`; and from world297 (STOREFRONT) a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay.
+export const RELAY_VERSION = 'world306';   // world306 (DFO-77 WIRE-SPLIT checkpoint 3, 2026-11-07, NOT YET DEPLOYED): src/net/wire/worldFrameLimits.js, foesFrameLimits.js, questFrameLimits.js, actHitLimits.js, byteGate.js and chatChannels.js JOIN THE BUNDLE - world-room memory/frame bounds and TTLs, foes/own-lane frame bounds and frameCap, the quest-share frame's cap and rate bounds, hit/action frame rate and byte bounds, the generic byteGate/floorGate rate-limiter primitives, and the region/language/trade/lfg chat channel constants moved out of this file's own text into their own leaf modules, re-exported here so every import path and export name is unchanged; wire.js imports all six where the extracted code used to stand. No field, bound or behavior changed - mechanical extraction alone. Carried forward unchanged: world305's checkpoint-2 leaf split (closeCodes.js, chatMessage.js, modOrderRates.js, homeWords.js, liveEvents.js, chatPresence.js); world304's checkpoint-1 leaf split (sharedClock.js, poseRateBounds.js, lookConstants.js, poseGeometryBounds.js); world303's live event word `newera` joins LIVE_EVENTS (LIVE_EVENT_RELAY_MIN.newera); an older relay closes a socket that stages it, so deploy the relay before the site. Carried: the ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`; and from world297 (STOREFRONT) a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay.
 // world302: LEGIBLE (2026-10-31, world295, world298 then world299 on its branch, renumbered past main's world295-world301 at the merges; bible/01-Overview/Readability-Arc.md LEGIBLE 3 and LEGIBLE 4; NOT YET DEPLOYED): the relay's files formatted by the one formatter (tools/format.mjs) and net/eliteGates/egFragLaw.js's comma sequence written as two statements - the same behaviour, new bytes (tools/sameProgram.mjs proves every formatted file the same program); world297 STOREFRONT's law is unchanged. Carried from world299 (DRAGON-CELL): its ROLLBACK FLOOR (G2), the service never below acct233 for a week after this relay last minted `p`. Carried from world297 (STOREFRONT): a pose's kill (`xk`, `xp`, `xh`) on the wire, and its ROLLBACK FLOOR: world297 while acct230 or later mints `gb` - roll the service back first and wait MAX_TTL_S (five minutes) before the relay (bible/06-Systems/Storefront.md section 10).
 // world301: CACHE-SPREAD (2026-10-31, world300 on its branch, renumbered past EG-MIGHT's world300 at the merge of main; Mac: "no daily cap ... value finds from 5 to 10"; bible/06-Systems/Aurum.md section 3a): net/aurumCacheLaw.js, in the bundle through net/cacheProof.js - a cache gives 5 to 10 Aurum by its hash and the law holds no day's bound. The relay's own words are unchanged: the welcome's `cp` as world299 signs it. Deploy the relay, then the service (acct235), then clients. EG-MIGHT's note (world300, below) stands.
 // world300: EG-MIGHT (2026-10-31, world298 then world299 on its branch, renumbered past LITANY-STAND's world298 and DRAGON-CELL's world299 at the merges of main; the owner: "Address DMG cap in Elite Breach"; bible/11-Multiplayer/Elite-Gates.md section 21.1): a breach member's token's kit might (`mg`, net/mightLaw.js) rides its socket and its admission (net/eliteGates/egMight.js egTokenAtt - it joins the bundle with net/mightLaw.js), its purse grown by it and its share of a body's health by its root; AUDIT POTION-MIGHT: the first entry's might kept, a health potion told (`pot`, EG_POT_RELAY_MIN) and believed on the room's own clock, the receipt's share at the reference. An older relay ignores `mg` and `pot`; deploy it and the account service (acct234) in either order. The rollback floor below stands.   // world299: DRAGON-CELL (2026-10-31, world298 on its branch, renumbered past LITANY-STAND's world298 at the merge of main; from Discord: a player read every dragon's pixel off the omen the relay told the whole world at its landing; the owner chose "Cell-scoped"; bible/11-Multiplayer/Dwarven-Dragon.md DRAGON-CELL, audits/Audit-Dragon-Cell.md and Audit-Dragon-Cell-II.md; NOT YET DEPLOYED, re-hashed in place by both audits, DRAGON-BUDGET and DRAGON-EACH): a watch holds four omens, each seed its own HMAC (net/dragon/dragonSeed.js dragonOmenSeeds) and each a world cell (net/dragon/dragonLaw.js dragonCellOf); on `ask` the relay tells a dragon's omen only to a socket posed within DRAGON_TELL_PX of its cell - judged in a cell room within its cover or in a battle, never a private room - that has stood DRAGON_TELL_DWELL_MS in that cell; a socket not yet stood hears nothing, any other null no sooner than a quiet watch; an `in` reads no omen outside its cover, from a far pose or before its socket has stood; DRAGON-BUDGET (the owner: "Do it"): an account is judged in at most DRAGON_JUDGED_CELLS_MAX cells a watch, the hub's count (DRAGON_INTERNAL_JUDGE); a site is a pixel's centre in its omen's cell (dragonSiteOk); DRAGON-EACH (the owner: "open up the rewards"): a receipt signs its dragon's place (`p`, dragonPlaceOf) and the hub keeps one a dragon of the newest watch; AUDIT DRAGON-CELL III: an ask is charged each cell it could be told of (DRAGON_JUDGED_CELLS_MAX 48, the hub's word `cs`), an `in` its site's cell, and a fight's words reach a passer-by once it is granted the cell. DRAGON_RELAY_MIN 299, DRAGON_BRAIN_MIN 3. CI deploys the relay, then the service (acct233, migration 0203), then clients; in between acct232 pays one dragon a watch, and acct233 refuses a placed receipt it counted (G2). ROLLBACK FLOOR (G2): the service never below acct233 for a week after this relay last minted `p`; world298 and older read the hub's keep by its newest receipt. Carried from world297 (STOREFRONT): its kill fields and rollback floor, now carried on world301's line.
