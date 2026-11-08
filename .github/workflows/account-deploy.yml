@@ -183,6 +183,7 @@ on:
       - "src/net/wire/partyPoseBounds.js"
       - "src/net/wire/socialActs.js"
       - "src/net/wire/accountSweep.js"
+      - "src/net/wire/tokenGate.js"
       - "src/net/eliteGates/egShape.js"
       - "src/net/siege/siegeRef.js"
       - "src/net/siege/refereeHealthShare.js"
