@@ -546,7 +546,7 @@
   },
   {
     "name": "SHIP-SAIL-guard-after-pricing",
-    "file": "src/scenes/world.js",
+    "file": "src/scenes/partyTravelHost.js",
     "old": "    pop.enforceShipRestriction();\n    pop.refresh();\n    return {",
     "new": "    pop.refresh();\n    pop.enforceShipRestriction();\n    return {",
     "tests": [
@@ -600,7 +600,7 @@
   },
   {
     "name": "SHIP-SAIL-coins-never-short",
-    "file": "src/scenes/world.js",
+    "file": "src/scenes/partyTravelHost.js",
     "old": "      coinsShort: (pop.deps.gold?.() ?? 0) >= pop.trip.totalCost && (pop.deps.goldPieces?.() ?? 0) < pop.trip.piecesCost,",
     "new": "      coinsShort: false,",
     "tests": [

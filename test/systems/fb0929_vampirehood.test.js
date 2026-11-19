@@ -133,7 +133,8 @@ test('VAMP-HOOD online: the door reads the shared clock, whose day is one real h
   const world = read('src/scenes/world.js');
   assert.match(world, /const ftb = racialFastTravelBlock\(playerEntity, nowMin\);\n\s*if \(ftb\) \{ sayWithNightfall\(ftb\.text\); if \(ftb\.hint\) townTalk\.say\(ftb\.hint\); return false; \}/,   // GUIDE2: the door answers the journal's Show on map
     'the map door speaks the hint after the refusal');
-  assert.match(world, /const sun = \(careerFastTravelBlock\(playerEntity, nowMin\) \?\? racialFastTravelBlock\(playerEntity, nowMin\)\)\?\.text \?\? null;[^\n]*\n\s*return sun \? withNightfall\(sun\) : null;/, 'the party\'s refusal');   // PIN MOVED (HOOD-CAREER): the career's rung first, both hooded
+  const seam = read('src/scenes/partyTravelHost.js');   // HOST-SPLIT (DFO-78): partyTravelRefusal now lives here
+  assert.match(seam, /const sun = \(careerFastTravelBlock\(playerEntity, nowMin\) \?\? racialFastTravelBlock\(playerEntity, nowMin\)\)\?\.text \?\? null;[^\n]*\n\s*return sun \? withNightfall\(sun\) : null;/, 'the party\'s refusal');   // PIN MOVED (HOOD-CAREER): the career's rung first, both hooded
 });
 
 test('HOOD-SUN (2026-10-07, Mac: "The vampire cloak and hood doesn\'t work ingame for shielding against the sun"): the hood shields the stats too - bare-headed in the street\'s sun at noon the seven stats are 20 down (VAMP-DAY), the hood raised they are 0 (BAL6: shielded, not the night\'s +20), lowered 20 down again; a hood in the pack shields nothing (mutants: the stats ask no hood; the hood read backwards)', () => {   // PIN MOVED (HOOD-SUN): VAMP-HOOD left the -20 under a hood; PIN MOVED (BAL6, bible/05-Combat/Balance-Arc.md section 12): the hood raised is 0, not +20
@@ -170,7 +171,8 @@ test('VAMP-HOOD: ONE hood law - vampirism reads survival/temperature.js cloakSta
   // the travel map's door, the party's refusal and the arrival clamp are world.js's alone: exterior.js mounts no map
   // (its header), and the interior and dungeon hosts are inside, where the door refuses before any sun rung
   const world = read('src/scenes/world.js');
-  assert.equal((world.match(/racialFastTravelBlock\(playerEntity, nowMin\)/g) ?? []).length, 3, 'the map door, the party\'s refusal and the driver\'s map online (AUDIT IT1 W2, PIN MOVED)');
+  assert.equal((world.match(/racialFastTravelBlock\(playerEntity, nowMin\)/g) ?? []).length, 2, 'the map door and the driver\'s map online (AUDIT IT1 W2, PIN MOVED)');
+  assert.equal((read('src/scenes/partyTravelHost.js').match(/racialFastTravelBlock\(playerEntity, nowMin\)/g) ?? []).length, 1, 'PIN MOVED (HOST-SPLIT, DFO-78): the party\'s refusal, moved out of world.js');
   for (const host of ['exterior', 'worldModes', 'dungeonContext']) {
     assert.doesNotMatch(read(`src/scenes/${host}.js`), /racialFastTravelBlock|racialSunAverse|arrivalClampMinutes/,
       `${host}.js has no travel door - flagged, nothing to wire`);

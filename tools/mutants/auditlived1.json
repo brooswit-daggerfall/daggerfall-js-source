@@ -262,7 +262,7 @@
   },
   {
     "name": "AUDITLIVED1-M-the-nightfall-rides-one-row",
-    "file": "src/scenes/world.js",
+    "file": "src/scenes/partyTravelHost.js",
     "old": "function sayWithNightfall(text) { townTalk.say(text); const nf = worldNightfallText(); if (nf) townTalk.say(nf); }",
     "new": "function sayWithNightfall(text) { townTalk.say(withNightfall(text)); }",
     "tests": [

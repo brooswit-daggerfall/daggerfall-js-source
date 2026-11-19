@@ -194,7 +194,7 @@
   },
   {
     "name": "LIVED1-the-refusal-says-no-nightfall",
-    "file": "src/scenes/world.js",
+    "file": "src/scenes/partyTravelHost.js",
     "old": "  function withNightfall(text) { const nf = worldNightfallText(); return nf ? `${text} ${nf}` : text; }",
     "new": "  function withNightfall(text) { return text; }",
     "tests": [

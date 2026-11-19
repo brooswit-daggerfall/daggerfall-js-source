@@ -1006,6 +1006,7 @@ test('PARTY-TRAVEL fare: the travel map\'s own popup prices a journey with no ma
 
 test('PARTY-TRAVEL host by source: world.js wires the session - the map door\'s offer and the Begin\'s proposal, the pose\'s share and the leader\'s feet, the sent pose, the tick, the chat\'s two commands, the fare through the popup over the maps\' ONE bag, and the arrival beside the leader; AUDIT PARTY-UI2: outdoors off the mode and journeying off worldMoveBusy (mutants: outdoors always; journeying the Travel Options walk too)', () => {
   const w = rd('src/scenes/world.js');
+  const S = rd('src/scenes/partyTravelHost.js');   // HOST-SPLIT (DFO-78): partyTripFare/partyTravelRefusal/withNightfall now live here
   const door = w.slice(w.indexOf('const toggleTravelMap = (gotoPlace = null) => {'), w.indexOf('function openTeleportMap'));
   assert.ok(door.indexOf('if (!gotoPlace && partyTravel?.mapOffer()) return false;') > door.indexOf('const ftb = racialFastTravelBlock(playerEntity'), 'the offer after every refusal the door asks');
   assert.ok(door.indexOf('if (!gotoPlace && partyTravel?.mapOffer()) return false;') < door.indexOf('_travelMap = buildTravelMapWindow('), '...and before the map is built');
@@ -1018,13 +1019,13 @@ test('PARTY-TRAVEL host by source: world.js wires the session - the map door\'s 
   assert.match(w, /const trip = \/\^\\\/\(leader\|travel\)\$\/i\.exec\(text\.trim\(\)\);\n\s*if \(trip\) \{ const line = partyTravel \? partyTravel\.command\(trip\[1\]\.toLowerCase\(\)\) : NO_PARTY_TEXT;/);
   const onSend = /onSend: \(tabId, text, opts = \{\}\) => \{([\s\S]*?)\n {6}\},/.exec(w)[1];   // PIN MOVED (CHAT-POST #1342: the linked items ride the line - the pin was left on the old send)
   assert.ok(onSend.indexOf("/^\\/ready$/i") < onSend.indexOf('(leader|travel)') && onSend.indexOf('(leader|travel)') < onSend.indexOf('parseChatLine('), 'the host\'s own commands, then the parser');
-  const fare = w.slice(w.indexOf('function partyTripFare(to, opts) {'), w.indexOf('function partyTravelRefusal() {'));
+  const fare = S.slice(S.indexOf('function partyTripFare(to, opts) {'), S.indexOf('function partyTravelRefusal() {'));
   assert.match(fare, /new TravelPopUpWindow\(\{ x: to\.x, y: to\.y \}, \{\s*\.\.\.travelFareDeps\(\),/, 'the popup, over the maps\' own bag');
   assert.match(fare, /pop\.enforceShipRestriction\(\);\s*pop\.refresh\(\);/);
   assert.match(fare, /afford: pop\.enoughGoldCheck\(\),/);
   const bag = w.slice(w.indexOf('createTravelMapWindow({'), w.indexOf('...extra,', w.indexOf('createTravelMapWindow({')));
   assert.match(bag, /\.\.\.travelFareDeps\(\),/, 'both maps read the same bag the party prices with');
-  const refusal = w.slice(w.indexOf('function partyTravelRefusal() {'), w.indexOf('const partyTravelJourney'));
+  const refusal = S.slice(S.indexOf('function partyTravelRefusal() {'), S.indexOf('const partyTravelJourney'));
   assert.match(refusal, /if \(duelEnemyNear\(\) \|\| areEnemiesNearby\(\[\.\.\.cityGuards\.guards, \.\.\.exteriorFoes\.foes\]\) \|\| navalHostileNear\(\)\) return localizedText\('cannotTravelWithEnemiesNearby', CANNOT_TRAVEL_ENEMIES_TEXT\);/, 'the door\'s own rungs, in its own words (NAV-H: a hostile ship in reach among them)');
   assert.match(refusal, /const sun = \(careerFastTravelBlock\(playerEntity, nowMin\) \?\? racialFastTravelBlock\(playerEntity, nowMin\)\)\?\.text \?\? null;[^\n]*\n\s*return sun \? withNightfall\(sun\) : null;/, 'the door\'s own words, and (LIVED1) when the world\'s night falls');   // PIN MOVED (HOOD-CAREER): the career's rung and the racial one, both hooded, in the door's order
   const travel = w.slice(w.indexOf('async function fastTravelTo(pick, opts, computed)'), w.indexOf('\n  }\n', w.indexOf('async function fastTravelTo(pick, opts, computed)')));

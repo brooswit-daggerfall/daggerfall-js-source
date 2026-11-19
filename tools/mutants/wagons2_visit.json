@@ -481,7 +481,7 @@
   },
   {
     "name": "WAGONS2-VISIT-the-door-open-to-whom-its-owner-shut",
-    "file": "src/scenes/world.js",
+    "file": "src/scenes/caravanVisitHost.js",
     "old": "const caravanDoorOpen = (t) => caravanMayEnter(t, { partyNames:",
     "new": "const caravanDoorOpen = (t) => !!t || caravanMayEnter(t, { partyNames:",
     "tests": [
@@ -490,9 +490,9 @@
   },
   {
     "name": "WAGONS2-VISIT-an-older-relays-visit",
-    "file": "src/scenes/world.js",
-    "old": "const caravanVisitMay = (t) => !!online?.caravanOk && online.status === 'open'",
-    "new": "const caravanVisitMay = (t) => online.status === 'open'",
+    "file": "src/scenes/caravanVisitHost.js",
+    "old": "const caravanVisitMay = (t) => !!getOnline()?.caravanOk && getOnline().status === 'open'",
+    "new": "const caravanVisitMay = (t) => getOnline().status === 'open'",
     "tests": [
       "test/systems/wagons2_visit.test.js"
     ]
@@ -618,7 +618,7 @@
   },
   {
     "name": "WAGONS2-VISIT-AUDIT-a-visit-from-a-seat",
-    "file": "src/scenes/world.js",
+    "file": "src/scenes/caravanVisitHost.js",
     "old": "&& caravanDoorOpen(t)\n    && !wagonRiders?.seated();",
     "new": "&& caravanDoorOpen(t)\n    ;",
     "tests": [

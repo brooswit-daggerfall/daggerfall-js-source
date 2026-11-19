@@ -66,7 +66,7 @@
   },
   {
     "name": "VAMPHOOD-the-party-forgets-the-sun",
-    "file": "src/scenes/world.js",
+    "file": "src/scenes/partyTravelHost.js",
     "old": "    const sun = (careerFastTravelBlock(playerEntity, nowMin) ?? racialFastTravelBlock(playerEntity, nowMin))?.text ?? null;",
     "new": "    const sun = careerFastTravelBlock(playerEntity, nowMin)?.text ?? null;",
     "tests": [

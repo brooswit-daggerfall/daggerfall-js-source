@@ -936,8 +936,7 @@ import { cellRoomOfWire, seaVaultRoomId } from '../net/wire.js';   // HCC-PARK: 
 import { parkKeyOf } from '../net/wire.js';   // WAGONS2-VISIT: my caravan's room is named by my park key
 import { caravanRoomOf, caravanKeyOf } from '../net/privateInterior.js';   // WAGONS2-VISIT: a caravan's own room
 import { CARAVAN_TEXT } from '../systems/caravanRoom.js';   // WAGONS2 (FINAL AUDIT): a caravan's save that cannot come back, said
-import { caravanEntryOf, setDrivenCaravanEntry, caravanMayEnter, CARAVAN_VISIT_TEXT } from '../systems/caravanVisit.js';   // WAGONS2-VISIT: who may enter a caravan, and a visit to another's
-import { HOME_ENTRY_WORDS, homeNextEntry } from '../systems/online/onlineHomes.js';   // WAGONS2-VISIT: a caravan's door is turned as a home's is
+import { CARAVAN_VISIT_TEXT } from '../systems/caravanVisit.js';   // WAGONS2-VISIT: and a visit to another's
 import { homeDecorShownHere } from '../systems/online/homeMute.js';   // HOME-VOTE: a shunned home's paint stands for its insiders alone; HOME-MUTE: and none of a home I hid
 import { createCaravanVisitLink } from '../net/caravanVisitLink.js';   // WAGONS2-VISIT: the visited caravan's cell, heard from inside it
 import { RECEIVER_MARKS } from '../net/realm/realmTradeLaw.js';   // WAGONS2-VISIT (AUDIT): the last owner's marks, never carried to the next
@@ -1260,6 +1259,8 @@ import { createWorldShotHooks } from './worldShotHooks.js';   // HOST-SPLIT
 import { createWorldShotProbes } from './worldShotProbes.js';   // HOST-SPLIT
 import { createProfessionsHost } from './professionsHost.js';   // HOST-SPLIT
 import { createTestPreset } from './testPresetHost.js';   // HOST-SPLIT
+import { createPartyTravelHost } from './partyTravelHost.js';   // HOST-SPLIT (DFO-78)
+import { createCaravanVisitHost } from './caravanVisitHost.js';   // HOST-SPLIT (DFO-78)
 
 /** Internal_Strings_en 654 / 655, the two guild map-reveal notes
  *  (ThievesGuild.cs:115, DarkBrotherhood.cs:108). %map is the
@@ -7653,37 +7654,10 @@ export async function bootWorld(canvas, renderer, params, status) { handHeroGend
    *  as the room's own door lets out - it fell to the building's no-door arm, the teleport's landing at the pixel's centre
    *  (a town's roof, or half a kilometre off in the wilds), or a Recall stood inside the wagon's body. Null for any other. */
   const caravanDoorLanding = (interior) => (interior?.caravanRoom ? caravanRooms.returnToWagon(interior.caravanRoom) : null);
-  // ═══ WAGONS2-VISIT (2026-10-09, Mac: "People should be able to use the interior just like houses, like crafting and
-  // such"; who comes in, "Like an online home") - A CARAVAN'S DOOR ONLINE (systems/caravanVisit.js) ═══════════════════
-  /** Who may enter my caravan, as its word says it (`we`), with my guild's tag when it is my guild's (`wg`) - null
-   *  offline (the room is then the save's alone) or with no caravan driven. */
-  const caravanEntryWord = () => {
-    if (!onlineOn || activeWagonKind(playerEntity.items ?? []) !== 'caravan') return null;
-    const entry = caravanEntryOf(activeWagonItem(playerEntity.items ?? []));
-    return { entry, guild: entry === 'guild' ? myGuildTag() : null };
-  };
-  /** My parked caravan's row: "Who may enter: Only me" (a home's own words, systems/online/onlineHomes.js HOME_ENTRY_WORDS). */
-  const caravanEntryRow = () => { const w = caravanEntryWord(); return w ? CARAVAN_VISIT_TEXT.entryRow(HOME_ENTRY_WORDS[w.entry]) : null; };
-  /** Its press: who may enter moved on, round as a home's door turns (homeNextEntry) - kept on the caravan, said on its
-   *  word at once - and said. */
-  const caravanEntryTurn = () => {
-    const w = caravanEntryWord();
-    const next = w ? setDrivenCaravanEntry(playerEntity.items ?? [], homeNextEntry(w.entry)) : null;
-    if (!next) return null;
-    _hccDirty = true;
-    return CARAVAN_VISIT_TEXT.entryLine(HOME_ENTRY_WORDS[next]);
-  };
-  /** Whether another's parked caravan opens to me: online at a relay that keeps caravans' rooms, outdoors, its owner's
-   *  word read as a home's door reads it - my party's handles (the relay's), my guild's tag. */
-  const caravanDoorOpen = (t) => caravanMayEnter(t, { partyNames: (social?.others?.() ?? []).map((m) => m.name).filter((n) => typeof n === 'string' && n.length > 0), guild: myGuildTag() });
-  const caravanVisitMay = (t) => !!online?.caravanOk && online.status === 'open' && (modes?.mode ?? 'exterior') === 'exterior' && caravanDoorOpen(t)
-    && !wagonRiders?.seated();   // WAGONS2-VISIT (AUDIT): never from a seat in another's wagon (its row offered, its press said nothing)
-  /** Its press: into it, through the same door as my own (scenes/caravanRoom.js visit) - its room the record's key. */
-  const caravanVisitEnter = (t) => {
-    const room = caravanRoomOf(t?.k);
-    if (!room || !caravanVisitMay(t)) { townTalk.say(CARAVAN_VISIT_TEXT.shut(t?.owner || 'another player')); return false; }
-    return caravanRooms.visit(t, room);
-  };
+  const { caravanEntryWord, caravanEntryRow, caravanEntryTurn, caravanDoorOpen, caravanVisitMay, caravanVisitEnter } = createCaravanVisitHost({   // HOST-SPLIT (DFO-78): src/scenes/caravanVisitHost.js
+    caravanRooms, wagonRiders, townTalk, markHccDirty: () => { _hccDirty = true; },
+    getOnlineOn: () => onlineOn, getOnline: () => online, getModes: () => modes, getSocial: () => social, getMyGuildTag: () => myGuildTag(),
+  });
   /** BOAT-MENU: a boat of mine's boxes and its rows (systems/comeSailAway/csaBoatMenu.js) - what the plaque lists and the picker. */
   const _csaBoxes = new WeakMap();   // BOAT-MENU: boat -> { root, variant, boxes } - the walk once per hull and style, not each frame the plaque asks
   // CABIN-TITLES: and the Fleet's book - HOLDINGS took a ship's deed out of the pack into it, so a ship laid up there
@@ -24975,67 +24949,11 @@ export async function bootWorld(canvas, renderer, params, status) { handHeroGend
     _partyRestStartWaived = false;   // PARTY-REST29: a real (mirrored) rest cools down again
     _restAloneNight = false;   // REST-OPT (AUDIT C3): a followed night is the party's
   };
-  // ── PARTY-TRAVEL (2026-09-25, Mac: "Implementing a prompt for online to travel to party leader and the option for
-  // party members to ready up and travel together") ────────────────────────────────────────────────────────────
-  // The session is systems/party/partyTravel.js over the law in systems/party/partyTravelLaw.js (whose header carries the design);
-  // what is here is its seams, this host's own. ONLINE ONLY: every door in the session asks for a party first, and
-  // `social` is built by socialStart alone. PARTY-REST's shape, mirrored: the leader's proposal rides the leader's own
-  // party pose, a gathered member's answer rides theirs, "gathered" is the rest law's own near (nearPartyMembers), a
-  // seat the hub marked offline is nobody here. The prompts are ui/yesNoBox.js's box - DFU's parchment on the classic
-  // skin, the enhanced card on the other - in this host's overlay slot, only while it is free.
-  /** PARTY-TRAVEL: a place's name for the party's lines - the location on the pixel, else what the pose called it. */
-  const partyPlaceName = (to, fallback = '') => locationIndex.get(`${to.x},${to.y}`)?.name || fallback || 'the wilderness';
-  /** PARTY-TRAVEL: A FAST TRAVEL, PRICED AS THE MAP PRICES IT - the travel map's own popup (ui/travel/travelPopUp.js), made
-   *  headless over the SAME dep bag both maps read (travelFareDeps): its refresh is calculateTravelTime, the Temple of
-   *  Akatosh's blessing, calculateTripCost and the Travel Options scale, and its enoughGoldCheck is the two-sided gold
-   *  gate - so a party journey costs what the map would have charged, to the piece. `opts` are the popup's three
-   *  toggles, through its own ship restriction. The walked arm (Travel Options' player-controlled trip) is not taken: a
-   *  party journey is the map's FAST travel, which is what lands beside a leader or with a party. */
-  function partyTripFare(to, opts) {
-    const pop = new TravelPopUpWindow({ x: to.x, y: to.y }, {
-      ...travelFareDeps(),
-      getPlayerPixel: playerTravelOrigin,
-      getClimateIndex: (x, yy) => maps.getClimateIndex(x, yy),
-      locationSummary: () => (onTheBay(to.x, to.y) ? travelLocationSummaryAt(mapDict, to.x, to.y) : null),   // AUDIT-TESA A2-3
-    });
-    pop.speedCautious = !!opts?.speedCautious; pop.sleepModeInn = !!opts?.sleepModeInn; pop.travelShip = !!opts?.travelShip;
-    pop.enforceShipRestriction();
-    pop.refresh();
-    return {
-      opts: { speedCautious: pop.speedCautious, sleepModeInn: pop.sleepModeInn, travelShip: pop.travelShip },
-      computed: { ...pop.trip, minutes: guildFastTravel(playerEntity, pop.trip.minutes) },   // the popup's own hand-over: the blessed minutes
-      afford: pop.enoughGoldCheck(),
-      coinsShort: (pop.deps.gold?.() ?? 0) >= pop.trip.totalCost && (pop.deps.goldPieces?.() ?? 0) < pop.trip.piecesCost,   // the gate's second half alone
-      unwell: diseaseCount(playerEntity) + poisonCount(playerEntity) > 0,   // the popup's own warning, said on the prompt
-    };
-  }
-  /** LIVED1: a daylight refusal and, online, when the world's night falls (worldTick.js worldNightfallText) - the one
-   *  wait a rest cannot shorten, because the sun is everyone's. Offline the refusal alone, as DFU says it. */
-  function withNightfall(text) { const nf = worldNightfallText(); return nf ? `${text} ${nf}` : text; }
-  /** AUDIT LIVED1 M (U1): the same words on the HUD as TWO rows - the classic HUD draws a line unwrapped and centred,
-   *  and the refusal with its nightfall ran ~485 native px, off both edges of the screen with the minutes lost; the
-   *  chat's PARTY-TRAVEL refusal wraps and keeps the one line (withNightfall above). */
-  function sayWithNightfall(text) { townTalk.say(text); const nf = worldNightfallText(); if (nf) townTalk.say(nf); }
-  /** PARTY-TRAVEL: THE MAP DOOR'S REFUSALS, for a journey that does not pass through the map - the rungs toggleTravelMap
-   *  asks before the map opens (an enemy or a duel near, the career's and the racial override's sunlight), with what a
-   *  journey begun off the map must also be: outdoors (the map opens nowhere else), alive, and not already moving.
-   *  The words are the door's own. Null when nothing refuses. */
-  function partyTravelRefusal() {
-    if ((modes?.mode ?? 'exterior') !== 'exterior') return PARTY_TRAVEL_TEXT.inside;
-    if (!(playerEntity.health > 0) || worldMoveBusy()) return PARTY_TRAVEL_TEXT.off;
-    if (duelEnemyNear() || areEnemiesNearby([...cityGuards.guards, ...exteriorFoes.foes]) || navalHostileNear()) return localizedText('cannotTravelWithEnemiesNearby', CANNOT_TRAVEL_ENEMIES_TEXT);   // NAV-H: a hostile ship in reach too
-    const nowMin = Math.floor(skyMinutes());   // TIME1: the sky's sun
-    const sun = (careerFastTravelBlock(playerEntity, nowMin) ?? racialFastTravelBlock(playerEntity, nowMin))?.text ?? null;   // HOOD-CAREER: the career's rung first, as the door asks it
-    return sun ? withNightfall(sun) : null;   // LIVED1: the door's own words, and when the world's night falls
-  }
-  /** PARTY-TRAVEL: the journey itself - the travel popup's own order (ui/travel/travelPopUp.js tick): the screen smashed to
-   *  black, then fastTravelTo, whose arrival fades it back; a journey that did not go clears it. */
-  const partyTravelJourney = (pick, opts, computed) => {
-    if (pick?.besideAt && (wildTeleportRefused(pick.pixel ?? null, teleportLanding(pick.besideAt())) || (!pick.veil && veilRefused(pick.pixel ?? null)))) return Promise.resolve(false);   // AUDIT CAPTAIN'S SEA P6: nor to a leader across the Veil - VEIL-PARTY: but a member following her captain's crossing (veilParty.js `veil`)   // PVPDUNGEONS: no teleport to the leader into, out of or inside the zone (a party's own journey on the zone's roads is fastTravelTo's, under wildTravelGate)
-    hudFade.smashHUDToBlack();
-    return fastTravelTo(pick, opts, computed).then((went) => { if (!went) hudFade.clearFade(); return !!went; },
-      (e) => { console.error('[party-travel] the journey failed:', e); hudFade.clearFade(); return false; });
-  };
+  const { partyPlaceName, partyTripFare, sayWithNightfall, partyTravelRefusal, partyTravelJourney } = createPartyTravelHost({   // HOST-SPLIT (DFO-78): src/scenes/partyTravelHost.js
+    locationIndex, travelFareDeps, playerTravelOrigin, maps, mapDict, worldMoveBusy, duelEnemyNear,
+    cityGuards, exteriorFoes, navalHostileNear, wildTeleportRefused, veilRefused, fastTravelTo, townTalk,
+    CANNOT_TRAVEL_ENEMIES_TEXT, getModes: () => modes,
+  });
   partyTravel = createPartyTravel({
     social: () => social,
     gathered: () => nearPartyMembers(),

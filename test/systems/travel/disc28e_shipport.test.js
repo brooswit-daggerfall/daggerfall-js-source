@@ -36,6 +36,13 @@ const fnOf = (head) => {
   assert.ok(i >= 0, head);
   return WORLD.slice(i, WORLD.indexOf('\n  }\n', i) + 4);
 };
+const PARTY_TRAVEL_HOST = hostText('src/scenes/partyTravelHost.js');   // partyTripFare now lives here
+/** A two-space-indented function of partyTravelHost.js's factory, whole. */
+const fnOfSeam = (head) => {
+  const i = PARTY_TRAVEL_HOST.indexOf(head);
+  assert.ok(i >= 0, head);
+  return PARTY_TRAVEL_HOST.slice(i, PARTY_TRAVEL_HOST.indexOf('\n  }\n', i) + 4);
+};
 const hostSeam = fnOf('  function playerTravelOrigin() {') + fnOf('  function travelOriginMapId() {');
 const mountSeam = (d) => new Function('d', `const { playerEntity, playerTravelPixel, playerTravelPosition, _musicLoc, locationIndex } = d;\n${hostSeam}\nreturn travelOriginMapId;`)(d);
 
@@ -248,12 +255,12 @@ test('SHIP-SAIL: the passage is priced by the map\'s own popup, which prices its
   assert.ok(across.trip.oceanPixels > 0 && across.trip.totalCost > 0);
   const dry = fareOf(ALDINGHOPE, () => 231);
   assert.equal(dry.travelShip, false, 'no water between and no harbour there: "a ship is not needed" - no passage to offer');
-  codeHasOnce(fnOf('  function partyTripFare(to, opts) {'), /pop\.enforceShipRestriction\(\);\s*pop\.refresh\(\);/, 'the same steps the offer prices by');
+  codeHasOnce(fnOfSeam('  function partyTripFare(to, opts) {'), /pop\.enforceShipRestriction\(\);\s*pop\.refresh\(\);/, 'the same steps the offer prices by');
   // partyTripFare itself, mounted over the real popup: the gate's two halves told apart (AUDIT 28e) - coins short of the
   // inns' nights while the purse holds the fare, or the purse short of the fare.
   const purse = { gold: 1000, pieces: 1000 };
   // PIN MOVED (AUDIT-TESA A2-3): its summary asked of a Bay pixel alone - the harness on the Bay
-  const tripFare = new Function('d', `const { TravelPopUpWindow, travelFareDeps, playerTravelOrigin, maps, travelLocationSummaryAt, mapDict, guildFastTravel, playerEntity, diseaseCount, poisonCount, onTheBay } = d;\n${fnOf('  function partyTripFare(to, opts) {')}\nreturn partyTripFare;`)({
+  const tripFare = new Function('d', `const { TravelPopUpWindow, travelFareDeps, playerTravelOrigin, maps, travelLocationSummaryAt, mapDict, guildFastTravel, playerEntity, diseaseCount, poisonCount, onTheBay } = d;\n${fnOfSeam('  function partyTripFare(to, opts) {')}\nreturn partyTripFare;`)({
     TravelPopUpWindow, playerTravelOrigin: () => DAGGERFALL.pixel, maps: { getClimateIndex: (x) => strait(x) }, mapDict: null,
     travelLocationSummaryAt: () => ({ mapID: ALDINGHOPE.mapId }), guildFastTravel: (_, m) => m, playerEntity: {}, diseaseCount: () => 0, poisonCount: () => 0, onTheBay: () => true,
     travelFareDeps: () => ({ travelOptions: () => ({ settings }), currentLocationMapId: () => DAGGERFALL.mapId, isOnShip: () => false, gold: () => purse.gold, goldPieces: () => purse.pieces }),

@@ -441,23 +441,25 @@ test('WAGONS2-VISIT THE OWNER\'S WORD TO THE ROOM: standing in my own caravan on
 
 test('WAGONS2-VISIT THE VISITOR\'S DOOR, ON THE WORLD HOST: another\'s caravan opens to me only online at a relay that keeps caravans\' rooms, outdoors, and by its owner\'s word read as a home\'s door is (my party\'s handles, my guild\'s tag); pressed shut it says so; open, it goes through the caravan\'s door with the record\'s room (mutants: the door open to whom its owner shut, an older relay\'s visit)', async () => {
   const said = [], visits = [];
+  let seated = false;
+  const online = { caravanOk: true, status: 'open' }, modes = { mode: 'exterior' };
+  const social = { others: () => [{ name: 'Mac' }, { name: null }] };
   const scope = {
-    online: { caravanOk: true, status: 'open' }, modes: { mode: 'exterior' }, caravanMayEnter, myGuildTag: () => 'ABC',
-    social: { others: () => [{ name: 'Mac' }, { name: null }] }, caravanRoomOf, townTalk: { say: (l) => said.push(l) }, CARAVAN_VISIT_TEXT,
+    caravanMayEnter, getMyGuildTag: () => 'ABC', getSocial: () => social, caravanRoomOf, townTalk: { say: (l) => said.push(l) }, CARAVAN_VISIT_TEXT,
     caravanRooms: { visit: async (t, room) => { visits.push([t.owner, room]); return true; } },
     wagonRiders: { seated: () => seated },   // WAGONS2-VISIT (AUDIT): never from a seat in another's wagon
+    getOnline: () => online, getModes: () => modes,
   };
-  let seated = false;
-  const { may, enter } = new Function(...Object.keys(scope), `const caravanDoorOpen = ${lift('src/scenes/world.js', 'caravanDoorOpen')};
-    const caravanVisitMay = ${lift('src/scenes/world.js', 'caravanVisitMay')};
-    return { may: caravanVisitMay, enter: ${lift('src/scenes/world.js', 'caravanVisitEnter')} };`)(...Object.values(scope));
+  const { may, enter } = new Function(...Object.keys(scope), `const caravanDoorOpen = ${lift('src/scenes/caravanVisitHost.js', 'caravanDoorOpen')};
+    const caravanVisitMay = ${lift('src/scenes/caravanVisitHost.js', 'caravanVisitMay')};
+    return { may: caravanVisitMay, enter: ${lift('src/scenes/caravanVisitHost.js', 'caravanVisitEnter')} };`)(...Object.values(scope));
   const t = (owner, entry, guild = null) => ({ k: 'a'.repeat(24), owner, entry, guild });
   assert.equal(may(t('mac', 'party')), true, 'my party holds its owner');
   assert.equal(may(t('Zed', 'party')), false);
   assert.equal(may(t('Zed', 'guild', 'ABC')), true, 'my guild');
   assert.equal(may(t('Zed', 'private')), false);
-  scope.modes.mode = 'interior'; assert.equal(may(t('Zed', 'public')), false, 'indoors no caravan is stepped into'); scope.modes.mode = 'exterior';
-  scope.online.caravanOk = false; assert.equal(may(t('Zed', 'public')), false, 'an older relay keeps no caravan\'s room'); scope.online.caravanOk = true;
+  modes.mode = 'interior'; assert.equal(may(t('Zed', 'public')), false, 'indoors no caravan is stepped into'); modes.mode = 'exterior';
+  online.caravanOk = false; assert.equal(may(t('Zed', 'public')), false, 'an older relay keeps no caravan\'s room'); online.caravanOk = true;
   seated = true; assert.equal(may(t('Zed', 'public')), false, 'WAGONS2-VISIT (AUDIT): from a seat in another\'s wagon, no visit'); seated = false;
   assert.equal(await enter(t('Zed', 'private')), false);
   assert.deepEqual(said, ["This is Zed's caravan. Its door is shut."]);

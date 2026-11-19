@@ -91,7 +91,7 @@ test('L10N3d crossings: the menu clock reads the time off the date - never by sp
 
 test('L10N3d crossings, by source: the hosts say each crossing line through its reader - never the bare English or its constant, which would stay English in every language', () => {
   const rd = (p) => hostText(`src/${p}`);
-  const hosts = Object.fromEntries(['world', 'worldModes', 'exterior', 'dungeonContext', 'dungeon', 'townTalk'].map((h) => [h, rd(`scenes/${h}.js`)]));
+  const hosts = Object.fromEntries(['world', 'worldModes', 'exterior', 'dungeonContext', 'dungeon', 'townTalk', 'partyTravelHost'].map((h) => [h, rd(`scenes/${h}.js`)]));
   const BARE = [
     /\bTOO_FAR_AWAY_TEXT\b/, /'You are too far away\.\.\.'/, /\bEXHAUSTED_IN_WATER\b/, /watery grave/, /\bSUNLIGHT_TRAVEL_TEXT\b/,
     /initiate fast travel during the day/, /\bLOCKED_EXTERIOR_DOOR_TEXT\b/, /'Locked\.'/, /Interaction is now in \$\{/,
@@ -105,7 +105,7 @@ test('L10N3d crossings, by source: the hosts say each crossing line through its 
   // HOOD-CAREER (main, 2026-10): the door and the party's refusal say the rung's own box - careerFastTravelBlock's or
   // racialFastTravelBlock's text - and both rungs read the routed line (vampirism.js), never the bare constant
   assert.match(hosts.world, /if \(cfb\) \{ sayWithNightfall\(cfb\.text\);/, 'the travel map door (LIVED1: and the world\'s nightfall after it)');
-  assert.match(hosts.world, /return sun \? withNightfall\(sun\) : null;/, 'the party\'s refusal');
+  assert.match(hosts.partyTravelHost, /return sun \? withNightfall\(sun\) : null;/, 'the party\'s refusal');
   assert.equal((rd('systems/vampirism.js').match(/\{ text: sunlightTravelText\(\),/g) ?? []).length, 2, 'both rungs, the routed box');
   for (const h of ['world', 'exterior']) assert.match(hosts[h], /tooFarText: tooFarAwayText,/, `${h}: the horse cart's refusal`);
   assert.match(hosts.dungeon, /\{ setMidScreenText\(tooFarAwayText\(\)\); return true; \}/, 'the dungeon\'s own reach');
