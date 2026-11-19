@@ -348,11 +348,8 @@ import { ID_RE, SECRET_RE, TOKEN_RE } from './wire/identityPatterns.js';
 import { FALLBACK_NAME, sanitizeName, visibleText, sanitizeChat, wordsLine, foldBlankLines } from './wire/nameChatText.js';
 export { FALLBACK_NAME, sanitizeName, visibleText, sanitizeChat, wordsLine, foldBlankLines };
 
-/** Is this key a channel's: one of CHAT_ROOMS - no poses relayed, no roster, every line to everyone. */
-export const isChatRoom = (key) => CHAT_ROOMS.has(String(key ?? ''));
-/** TV3: is this a REGION's channel - the one room a traveller mark is told in (the world channel is everyone's, and a
- *  mark there would be the whole Iliac Bay's). */
-export const isRegionRoom = (key) => isChatRoom(key) && String(key).startsWith(CHAT_REGION_PREFIX);
+import { isChatRoom, isRegionRoom } from './wire/chatRoomPredicates.js';
+export { isChatRoom, isRegionRoom };
 
 /** Does this room keep a world (WORLD1): a dungeon's, today - the one place whose world is one self-contained
  *  snapshot with a restore arm at both hosts; towns, cells and buildings are the next rooms. The key is a MAP ID's
