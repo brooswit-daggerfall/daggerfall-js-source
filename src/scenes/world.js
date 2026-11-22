@@ -1261,6 +1261,7 @@ import { createProfessionsHost } from './professionsHost.js';   // HOST-SPLIT
 import { createTestPreset } from './testPresetHost.js';   // HOST-SPLIT
 import { createPartyTravelHost } from './partyTravelHost.js';   // HOST-SPLIT (DFO-78)
 import { createCaravanVisitHost } from './caravanVisitHost.js';   // HOST-SPLIT (DFO-78)
+import { createDeckCampHost } from './deckCampHost.js';   // HOST-SPLIT (DFO-78)
 
 /** Internal_Strings_en 654 / 655, the two guild map-reveal notes
  *  (ThievesGuild.cs:115, DarkBrotherhood.cs:108). %map is the
@@ -7598,32 +7599,9 @@ export async function bootWorld(canvas, renderer, params, status) { handHeroGend
   };
   /** BOAT-MENU: whether I stand on this boat's deck - the ground under me one of its buckets (the wake's own test). */
   const csaStandsOn = (boat) => !!player.grounded && typeof player.groundKey === 'string' && player.groundKey.startsWith(`csaBoat:${csaBoatId(boat)}:`);
-  /** DECK-CAMP (systems/survival/camp.js, scenes/camps.js ride): THE BOAT UNDER A CAMP'S SPOT - her bucket off the
-   *  collider's surface probe, read down from just over the spot (the camp's ground was hers) - as `{ ref, m }`: one of
-   *  mine by her number, or another player's by theirs and hers; none for a sea ship or a boat with no number. */
-  const campDeckAt = (pos) => {
-    const hit = collider?.surfaceHit?.([pos[0], pos[1] + 0.5, pos[2]], [0, -1, 0], 1.5);
-    const boat = typeof hit?.key === 'string' && hit.key.startsWith('csaBoat:') ? _csaBuckets.get(hit.key)?.boat ?? null : null;
-    if (!boat?.MeshObject || !(boat.uid > 0)) return null;
-    if (csaRuntime?.AllBoats?.includes(boat)) return { ref: { mine: true, uid: boat.uid }, m: boat.MeshObject.worldMatrix() };
-    const at = csaPeers.placeOf(boat);
-    return at ? { ref: { peer: at.owner, uid: boat.uid }, m: boat.MeshObject.worldMatrix() } : null;
-  };
-  /** DECK-CAMP: where a camp's boat is now - `{ m }` (her node's world matrix) while she stands to be seen, `{ hidden }`
-   *  while she is out of sight (Come Sail Away hides her past a pixel and indoors) or not known yet (a load's boats still
-   *  standing: its restore pending), `{ gone }` once she is no more - mine packed, laid up or purged (the boats settled),
-   *  another's no longer in her owner's word, or her owner gone from the room. */
-  const campDeckResolve = (ref) => {
-    const standing = (boat) => (boat.GameObject?.activeSelf && boat.MeshObject ? { m: boat.MeshObject.worldMatrix() } : { hidden: true });
-    if (ref?.mine) {
-      const boat = csaRuntime?.AllBoats?.find((b) => b.uid === ref.uid) ?? null;
-      if (boat) return standing(boat);
-      return !csaRuntime || (!_loading && !csaRuntime.pendingRestore) ? { gone: true } : { hidden: true };
-    }
-    const boat = ref?.peer ? csaPeers.boatByUid(ref.peer, ref.uid) : null;
-    if (boat) return standing(boat);
-    return ref?.peer && csaPeers.hasBoat(ref.peer, ref.uid) ? { hidden: true } : { gone: true };
-  };
+  const { campDeckAt, campDeckResolve } = createDeckCampHost({   // HOST-SPLIT (DFO-78): src/scenes/deckCampHost.js
+    collider, csaBuckets: _csaBuckets, csaPeers, getCsaRuntime: () => csaRuntime, getLoading: () => _loading,
+  });
   const sailingCabins = createSailingCabinAccess({
     available: () => !!csaRuntime && csaOn(),
     boats: () => csaRuntime?.AllBoats ?? [], mode: () => modes?.mode ?? 'exterior', busy: () => worldMoveBusy(),
