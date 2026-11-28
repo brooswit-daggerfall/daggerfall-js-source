@@ -1262,6 +1262,7 @@ import { createTestPreset } from './testPresetHost.js';   // HOST-SPLIT
 import { createPartyTravelHost } from './partyTravelHost.js';   // HOST-SPLIT (DFO-78)
 import { createCaravanVisitHost } from './caravanVisitHost.js';   // HOST-SPLIT (DFO-78)
 import { createDeckCampHost } from './deckCampHost.js';   // HOST-SPLIT (DFO-78)
+import { createNavalPortRangeHost } from './navalPortRangeHost.js';   // HOST-SPLIT (DFO-78)
 
 /** Internal_Strings_en 654 / 655, the two guild map-reveal notes
  *  (ThievesGuild.cs:115, DarkBrotherhood.cs:108). %map is the
@@ -8550,33 +8551,9 @@ export async function bootWorld(canvas, renderer, params, status) { handHeroGend
     return Number.isFinite(floor) && floor < tvSeaY() - (hull < 0 ? 0.05 : navalDraftOf(hull));
   };
   navalIsWater.tile = () => ({ size: TERRAIN_SIZE / 128, x0: state.compensation[0], z0: state.compensation[2] });   // the built ground's tiles (comeSailAway.js tileMapIndexAtPosition), a water grid's lines asked of each
-  /** A port town within a pixel of the player (the merchantmen's and the navies' water, navalDirector.js PORT_WEIGHTS). */
-  let _navalPortAt = null;   // { key, near } - the answer for the pixel it was asked at
-  const navalNearPort = () => {
-    const p = playerTravelPixel();
-    const key = `${p.x},${p.y}`;
-    if (_navalPortAt?.key !== key) {
-      let near = false;
-      for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1 && !near; dx++) near = csaIsPortTown(p.x + dx, p.y + dy);
-      _navalPortAt = { key, near };
-    }
-    return _navalPortAt.near;
-  };
-  /** CAPT-WATERS (systems/naval/navalDirector.js watersOf): how far the player's pixel lies from the nearest port of the
-   *  map (Travel Options' ports - travelPorts.js), in map pixels, Chebyshev - asked once a pixel, the ports' pixels found
-   *  once; null before the map's directory stands. */
-  let _navalPorts = null, _navalPortPxAt = null;
-  const navalPortPx = () => {
-    if (!mapDict) return null;
-    const p = playerTravelPixel(), key = `${p.x},${p.y}`;
-    if (_navalPortPxAt?.key === key) return _navalPortPxAt.d;
-    _navalPorts ??= [...new Set(PORT_LOCATION_IDS)].map((id) => mapDict.get(id & 0x000fffff)).filter(Boolean).map((s) => getPixelFromPixelID(s.id));
-    let d = Infinity;
-    for (const q of _navalPorts) d = Math.min(d, Math.max(Math.abs(q.x - p.x), Math.abs(q.y - p.y)));
-    d = Math.min(d, worldPorts.nearestPx(p.x, p.y) ?? Infinity);   // WW3: and the world's ports past the Bay (TESA6's - AUDIT TESA II P7: registered, its own loop gone)
-    _navalPortPxAt = { key, d: Number.isFinite(d) ? d : null };
-    return _navalPortPxAt.d;
-  };
+  const { navalNearPort, navalPortPx } = createNavalPortRangeHost({   // HOST-SPLIT (DFO-78): src/scenes/navalPortRangeHost.js
+    mapDict, worldPorts, csaIsPortTown, playerTravelPixel,
+  });
   /** CAPT-BOARD: every port of the map as the harbour board reads them - `{ key (its map pixel), name, px, py, region,
    *  crown }` - found once the map's directory stands. FIELD BUGS 2026-10-13c PORT-TOWNS: THE TOWNS among Travel Options'
    *  harbours (travelPorts.js) - a city, a town or a village (systems/portPlaces.js isPortTownType: the towns that stand

@@ -102,7 +102,7 @@ test('AUDIT GALLEON-2 PF6: a hull\'s draft (shipLife.js draftOf - world.js naval
   // world.js asks it when it sounds - no frozen table of its own
   // PIN MOVED (BAY-LEFT-SEA): the crowns' capitals stand above the world's ports now - the law ends where the next port
   // reader begins
-  const law = WORLD.slice(WORLD.indexOf('const navalIsWater = '), WORLD.indexOf('let _navalPortAt = null;'));
+  const law = WORLD.slice(WORLD.indexOf('const navalIsWater = '), WORLD.indexOf('const { navalNearPort, navalPortPx } = createNavalPortRangeHost({'));
   assert.ok(law.length > 0 && law.length < 2000, 'the law sliced whole');
   assert.match(law, /draftOf\(hull\)/i, 'navalIsWater reads draftOf');
   assert.doesNotMatch(WORLD, /NAVAL_DRAFT = Object\.freeze/, 'no frozen draft table in world.js');

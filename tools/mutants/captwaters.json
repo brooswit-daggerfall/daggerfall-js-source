@@ -218,7 +218,7 @@
   },
   {
     "name": "CW-world-metric",
-    "file": "src/scenes/world.js",
+    "file": "src/scenes/navalPortRangeHost.js",
     "old": "d = Math.min(d, Math.max(Math.abs(q.x - p.x), Math.abs(q.y - p.y)));",
     "new": "d = Math.min(d, Math.abs(q.x - p.x) + Math.abs(q.y - p.y));",
     "tests": [

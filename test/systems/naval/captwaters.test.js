@@ -98,7 +98,8 @@ test('CAPT-WATERS at sea: a ship launched of the deep is the deep\'s - her tempe
 
 test('CAPT-WATERS the world\'s waters: where() says them off the port\'s reach and the nearest port\'s distance - every map port\'s pixel found once, the distance Chebyshev and asked once a pixel (mutants: the distance\'s metric, the waters unsaid)', () => {
   const w = rd('src/scenes/world.js');
+  const S = rd('src/scenes/navalPortRangeHost.js');
   assert.match(w, /waters: ether \? 'ether' : watersOf\(\{ nearPort, portPx: navalPortPx\(\) \}\),/);
-  assert.match(w, /for \(const q of _navalPorts\) d = Math\.min\(d, Math\.max\(Math\.abs\(q\.x - p\.x\), Math\.abs\(q\.y - p\.y\)\)\);/);
-  assert.match(w, /if \(_navalPortPxAt\?\.key === key\) return _navalPortPxAt\.d;/);
+  assert.match(S, /for \(const q of _navalPorts\) d = Math\.min\(d, Math\.max\(Math\.abs\(q\.x - p\.x\), Math\.abs\(q\.y - p\.y\)\)\);/);
+  assert.match(S, /if \(_navalPortPxAt\?\.key === key\) return _navalPortPxAt\.d;/);
 });

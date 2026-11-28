@@ -74,7 +74,8 @@ test('FB1020c BERTH-RING by source: the board\'s port lain at is the nearest wit
   assert.match(W, /import \{[^}]*\bboardPortAt\b[^}]*\} from '\.\.\/world\/portSites\.js';/);
   assert.match(W, /const port = boardPortAt\(navalPortList\(\), p\.x, p\.y\);/);
   assert.match(W, /nearPort, port: navalPortHere\(\), waters: ether \? 'ether' : watersOf\(\{ nearPort, portPx: navalPortPx\(\) \}\),/);
-  assert.match(W, /for \(let dy = -1; dy <= 1 && !near; dy\+\+\) for \(let dx = -1; dx <= 1 && !near; dx\+\+\) near = csaIsPortTown\(p\.x \+ dx, p\.y \+ dy\);/, 'the traffic\'s port stays a pixel');
+  const S = readFileSync(new URL('../../../src/scenes/navalPortRangeHost.js', import.meta.url), 'utf8');
+  assert.match(S, /for \(let dy = -1; dy <= 1 && !near; dy\+\+\) for \(let dx = -1; dx <= 1 && !near; dx\+\+\) near = csaIsPortTown\(p\.x \+ dx, p\.y \+ dy\);/, 'the traffic\'s port stays a pixel');
   const N = readFileSync(new URL('../../../src/scenes/naval/navalHost.js', import.meta.url), 'utf8');
   assert.match(N, /const inPortWaters = \(\) => \{ const w = where\(\); return !!\(w\.nearPort \|\| w\.port\); \};/);
   assert.match(N, /if \(!enabled \|\| !boat \|\| !inPortWaters\(\)\) return false;/, 'the shipwright, and the berth through him');
