@@ -69,6 +69,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false   # DFO-83/DFO-11: nothing here pushes; containedRun.sh binds this checkout into network-allowed steps
       - uses: actions/setup-node@v4
         with:
           node-version: 22

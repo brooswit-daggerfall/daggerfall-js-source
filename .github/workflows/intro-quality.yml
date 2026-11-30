@@ -82,6 +82,8 @@ jobs:
             libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
             libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # DFO-83/DFO-11: nothing here pushes; containedRun.sh binds this checkout into network-allowed steps
       - uses: actions/setup-node@v4
         with:
           node-version: 22
