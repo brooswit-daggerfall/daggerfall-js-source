@@ -196,6 +196,17 @@
 #     but not tested.
 #   - the /usr, /bin, /lib, /lib64 read-only bind is a coarse toolchain surface, not narrowed to
 #     the exact binaries/libraries each wrapped command needs (see "WHY EACH BIND EXISTS" above).
+#   - --allow-network mode binds only /etc/resolv.conf and /etc/ssl/certs/ca-certificates.crt
+#     (REVIEW FIX, DFO-83 56736/56740), not /etc/nsswitch.conf or /etc/hosts - a deliberate
+#     narrowing, named as an assumption rather than silently expanded: glibc's name resolution
+#     also consults nsswitch.conf (which source order to consult, e.g. "files dns") and /etc/hosts
+#     (static overrides) as part of its NSS stack, and this script does not verify what happens
+#     when both are absent inside the sandbox. The acquisition phase's actual two call sites
+#     (npm's own HTTPS client, Playwright's install script's `https.get`) both go through Node's
+#     `https` module, which resolves hostnames via Node's own c-ares/getaddrinfo path - assumed,
+#     not confirmed by running anything, to fall back to consulting DNS directly in the absence of
+#     an nsswitch.conf entry, which is the common (though not universally guaranteed across every
+#     glibc version) default when the file is simply missing rather than present-but-misconfigured.
 #   - `npm rebuild`'s own exit behaviour and output when there is genuinely nothing to rebuild (a
 #     cache-hit path never calls it at all - see "Callers" below) is not exercised here either.
 #
@@ -461,6 +472,41 @@ if [ -n "$STAGE_DIR" ]; then
 fi
 if [ -n "$RUNNER_TOOL_CACHE_DIR" ]; then
   BIND_ARGS+=(--ro-bind-try "$RUNNER_TOOL_CACHE_DIR" "$RUNNER_TOOL_CACHE_DIR")
+fi
+
+# Resolver/CA inputs, --allow-network mode ONLY (REVIEW FIX, DFO-83 56736/56740: the sandbox
+# filesystem had no /etc at all, so network IS allowed in this mode but nothing could actually USE
+# it - no DNS resolver config means hostnames never resolve, no CA bundle means TLS trust has
+# nothing to validate against, so npm ci/playwright install would fail inside the sandbox even
+# though the namespace itself permits network). Deny mode is untouched - it has no network at all,
+# so neither input is relevant there, and nothing else in the filesystem allowlist changes.
+#   - /etc/resolv.conf: resolved with `realpath -e` (not bound as-is) specifically to handle a
+#     hosted Ubuntu runner's resolver symlink (commonly /etc/resolv.conf -> a systemd-resolved
+#     stub file under /run) - binding the REAL target's content at the conventional path
+#     `/etc/resolv.conf` inside the sandbox works regardless of how the host's own symlink chain
+#     is laid out, without needing to recreate /run or any other path the chain passes through.
+#   - /etc/ssl/certs/ca-certificates.crt: the single-file CA trust bundle Debian/Ubuntu (and
+#     OpenSSL's default on it) expects at that exact conventional path - bound read-only at the
+#     same path, nothing else under /etc/ssl is exposed.
+# Both fail closed (distinct exit codes) if missing, rather than letting the acquisition phase
+# fail later with a confusing DNS/TLS error three layers down inside npm's own output. Neither is
+# credential-bearing: a resolver config lists nameserver IPs, and a CA bundle is public trust
+# anchors - this is deliberately narrower than binding all of /etc, which could otherwise expose
+# unrelated host configuration (unrelated to this finding, and not done here).
+if [ "$NETWORK_MODE" = "allow" ]; then
+  RESOLV_REAL="$(realpath -e /etc/resolv.conf 2>/dev/null || true)"
+  if [ -z "$RESOLV_REAL" ]; then
+    echo "containedRun: /etc/resolv.conf is missing or unresolvable on this host - refusing to run in --allow-network mode without a DNS resolver input: $*" >&2
+    exit 92
+  fi
+  BIND_ARGS+=(--ro-bind "$RESOLV_REAL" /etc/resolv.conf)
+
+  CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+  if [ ! -e "$CA_BUNDLE" ]; then
+    echo "containedRun: $CA_BUNDLE is missing on this host - refusing to run in --allow-network mode without a CA trust input: $*" >&2
+    exit 91
+  fi
+  BIND_ARGS+=(--ro-bind "$CA_BUNDLE" "$CA_BUNDLE")
 fi
 
 NAMESPACE_ARGS=(--unshare-pid --die-with-parent)
