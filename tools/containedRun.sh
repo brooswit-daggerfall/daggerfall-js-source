@@ -235,25 +235,28 @@
 #     landmark check, the live probe, and the review capture - same as eg-sweep.yml, none of these
 #     touch $RUNNER_TEMP. The Playwright BROWSER download now also runs through this script
 #     (`--allow-network npx playwright install chromium`) - see "PLAYWRIGHT SPLIT" below.
-# It must NOT wrap `npx playwright install-deps chromium` (REVIEW FIX, DFO-83 56690: the full
-# `npx playwright install --with-deps chromium` previously ran entirely outside this script with
-# the real inherited environment and filesystem - "it needs network/system writes" is not a valid
-# reason to exempt the WHOLE command when only HALF of it actually needs that) or the
-# `which ffmpeg || apt-get install` step: both need real system-level write access (apt writes to
-# /var/lib/dpkg, /etc/apt - not something any $HOME/credential-isolation model addresses, and not
-# bound into this sandbox's filesystem allowlist at all), so neither fits either mode of this
-# script. They stay in a separate, unwrapped step as before.
+# It must NOT wrap Chromium's OS-level dependency install or the `which ffmpeg || apt-get install`
+# step: both need real system-level write access (apt writes to /var/lib/dpkg, /etc/apt - not
+# something any $HOME/credential-isolation model addresses, and not bound into this sandbox's
+# filesystem allowlist at all), so neither fits either mode of this script. They stay in separate,
+# unwrapped steps as before.
 #
-# PLAYWRIGHT SPLIT (REVIEW FIX, DFO-83 56690): `playwright install --with-deps` does two
-# unrelated things - downloads the Chromium BROWSER binary (needs network, writes to Playwright's
-# own cache dir, no system privilege) and installs OS-level shared libraries Chromium needs to run
-# (needs real `sudo`/apt, real system paths) - and only the second one is actually incompatible
-# with this sandbox. Split into two workflow steps: the browser download now runs
-# `tools/containedRun.sh --allow-network npx playwright install chromium` (credential-free,
-# env-allowlisted, same as the `npm ci` acquisition phase); `npx playwright install-deps chromium`
-# (system libraries only) stays separate and fully unwrapped, since `sudo apt-get` cannot run
-# inside this sandbox at all (no sudo, no apt state bound in) regardless of mode. The one
-# remaining wrinkle this creates: the browser download's own $HOME is a fresh, empty tmpfs that is
+# PLAYWRIGHT SPLIT (REVIEW FIX, DFO-83 56690 then 56698): `playwright install --with-deps` does
+# two unrelated things - downloads the Chromium BROWSER binary (needs network, writes to
+# Playwright's own cache dir, no system privilege) and installs OS-level shared libraries Chromium
+# needs to run (needs real `sudo`/apt, real system paths). An intermediate draft here wrapped only
+# the browser download and left `npx playwright install-deps chromium` for the OS libraries,
+# unwrapped - which 56698 correctly rejected too: that command still EXECUTES this repository's
+# own installed Playwright (node_modules) to decide and run the apt install, the same
+# "repository/dependency code running uncontained" risk this ticket exists to close, even though
+# its end effect is just OS packages. Fixed by not using the Playwright CLI for that half at all:
+# intro-quality.yml now installs Chromium's OS dependencies with an explicit, static apt package
+# list, in its OWN step, BEFORE `actions/checkout@v4` even runs - so no repository or npm code is
+# on disk, let alone executed, when that step runs. Only the browser DOWNLOAD (no system
+# privilege, no repository-code decision-making - just a network fetch into a cache directory)
+# goes through `tools/containedRun.sh --allow-network npx playwright install chromium`
+# (credential-free, env-allowlisted, same as the `npm ci` acquisition phase). The one remaining
+# wrinkle this creates: the browser download's own $HOME is a fresh, empty tmpfs that is
 # torn down the moment that one invocation exits (same as every other call through this script),
 # so Playwright's DEFAULT cache location (under $HOME) would vanish before the later, separately
 # sandboxed test/probe/capture steps ever got to use it. Fixed by pointing

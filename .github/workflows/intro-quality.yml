@@ -3,12 +3,13 @@ name: intro quality
 # DFO-83/DFO-11 (not yet authorized to run): every step below that runs repository or dependency
 # code - dependency acquisition (--allow-network npm ci --ignore-scripts), dependency lifecycle
 # scripts (npm rebuild), the Playwright BROWSER download (--allow-network npx playwright install
-# chromium - not --with-deps), the intro's own tests, the audio check, the live probe, the review
-# capture - goes through tools/containedRun.sh - see that script for why. Only the Chromium
-# OS-level dependency install (`npx playwright install-deps`) and the ffmpeg check stay outside
-# it: both need real system-level package-manager write access (apt), which no credential/HOME-
-# isolation model here addresses - see tools/containedRun.sh's "PLAYWRIGHT SPLIT" for why only
-# that half of the original single command is actually exempt.
+# chromium), the intro's own tests, the audio check, the live probe, the review capture - goes
+# through tools/containedRun.sh - see that script for why. Chromium's OS-level dependencies are
+# installed by an explicit, static apt package list BEFORE checkout (not `npx playwright
+# install-deps`, which would execute this repository's own installed Playwright to decide and run
+# that) - no repository/npm code is involved at all, structurally, since the repository is not
+# even checked out yet when that step runs. The ffmpeg check stays outside everything: it needs
+# real system-level package-manager write access with no repository-code involvement either way.
 
 on:
   push:
@@ -53,6 +54,28 @@ jobs:
       # lives - a path under the checkout, not the sandboxed steps' default (and torn-down) $HOME
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
     steps:
+      # DFO-83/DFO-11 (REVIEW FIX, 56698): `npx playwright install-deps` executes this repository's
+      # OWN installed Playwright (node_modules) to decide and run the apt install below - the same
+      # "repository/dependency code running uncontained" risk this whole ticket is about, even
+      # though its end effect is just OS packages. Replaced with an explicit, static distro package
+      # list and moved BEFORE actions/checkout: no repository code is even on disk yet when this
+      # runs, so it cannot be influenced by anything in node_modules or this repo's own source,
+      # structurally, not just by convention. This is Chromium's own well-documented Debian/Ubuntu
+      # runtime dependency set (the same list used across Chrome/Chromium-for-Testing CI setups,
+      # not something Playwright's own code decided at runtime); it is NOT independently verified
+      # against this exact Ubuntu 24.04 (noble) image under the current no-execution hold - noted
+      # as an open prerequisite in Jira. Getting a package name wrong here fails LOUD (apt errors
+      # on an unknown package, or Chromium fails to launch citing a missing shared library) - a
+      # functionality/CI-breakage risk, not the silent credential/network exposure this ticket is
+      # actually about.
+      - name: Install Chromium's OS-level dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fonts-liberation libasound2t64 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 \
+            libcairo2 libcups2 libdbus-1-3 libdrm2 libexpat1 libgbm1 libglib2.0-0 libgtk-3-0 \
+            libnspr4 libnss3 libpango-1.0-0 libx11-6 libx11-xcb1 libxcb1 libxcomposite1 \
+            libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 libxshmfence1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -66,14 +89,11 @@ jobs:
         # no network on this locked tree - see tools/containedRun.sh for why; runs inside the full boundary
         run: tools/containedRun.sh npm rebuild
       - name: Install Playwright's Chromium browser
-        # DFO-83/DFO-11: the browser download only (no --with-deps) - credential-free, env-allowlisted,
-        # same acquisition mode as npm ci above. The OS library install below needs real sudo/apt and
-        # cannot run in this boundary at all, so it stays a separate, unwrapped step - see
-        # tools/containedRun.sh's "PLAYWRIGHT SPLIT" for why splitting this one command is correct
-        # rather than exempting all of it.
+        # DFO-83/DFO-11: the browser download only - credential-free, env-allowlisted, same
+        # acquisition mode as npm ci above. The OS-level dependencies this needs were already
+        # installed above, before checkout, independent of any repository/npm code - see this
+        # job's first step and tools/containedRun.sh's "PLAYWRIGHT SPLIT".
         run: tools/containedRun.sh --allow-network npx playwright install chromium
-      - name: Install Chromium's OS-level dependencies
-        run: npx playwright install-deps chromium
       # INTRO3b: the runner image carries ffmpeg; apt is asked only where it does not (one run spent 15 of the job's
       # 25 minutes in `apt-get update` and was cancelled before a probe ran)
       - run: which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
