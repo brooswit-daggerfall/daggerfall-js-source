@@ -7,8 +7,12 @@
 // Who writes it:
 //   - this script, run explicitly (DFO-83/DFO-11: no longer npm's own top-level postinstall - that ran this
 //     repository's own code, uncontained, during npm ci's networked install phase):
-//       - in CI, every retained workflow's own "FIRST-VISIT pins" step calls it directly, every job, inside
-//         tools/containedRun.sh's boundary, so every checkout has the module before lint, the types or a test reads it;
+//       - in CI, verify.yml's own "FIRST-VISIT pins" step calls it directly, every one of its 3 jobs, inside
+//         tools/containedRun.sh's boundary - the only retained workflow whose entry points actually need it
+//         (REVIEW FIX, DFO-83 56763: traced eg-sweep.yml's/intro-quality.yml's/test-times.yml's own direct entry
+//         points - tools/egSpanSolve.mjs, the intro's tests/tools/*.mjs, tools/testTimes.mjs - through their full
+//         transitive import graphs; none reaches this file or firstVisitStore.js, so none needs a generation step -
+//         a prior comment here claiming "every retained workflow" was overbroad, not verified against each one);
 //       - locally, package.json's pretest/pretest:shard/pretest:changed/pretypes hooks call it before the
 //         corresponding script runs (a plain `npm install` no longer generates it at all - the file is gitignored, so
 //         a fresh worktree has nothing until one of these runs, or `node scripts/firstVisitPins.mjs` directly);
