@@ -2,10 +2,13 @@ name: intro quality
 
 # DFO-83/DFO-11 (not yet authorized to run): every step below that runs repository or dependency
 # code - dependency acquisition (--allow-network npm ci --ignore-scripts), dependency lifecycle
-# scripts (npm rebuild), the intro's own tests, the audio check, the live probe, the review
-# capture - goes through tools/containedRun.sh - see that script for why. The Playwright browser
-# install and the ffmpeg check stay outside it: both need real network AND real system-level
-# package-manager write access (apt), which no credential/HOME-isolation model here addresses.
+# scripts (npm rebuild), the Playwright BROWSER download (--allow-network npx playwright install
+# chromium - not --with-deps), the intro's own tests, the audio check, the live probe, the review
+# capture - goes through tools/containedRun.sh - see that script for why. Only the Chromium
+# OS-level dependency install (`npx playwright install-deps`) and the ffmpeg check stay outside
+# it: both need real system-level package-manager write access (apt), which no credential/HOME-
+# isolation model here addresses - see tools/containedRun.sh's "PLAYWRIGHT SPLIT" for why only
+# that half of the original single command is actually exempt.
 
 on:
   push:
@@ -45,6 +48,10 @@ jobs:
     # INTRO4: the film is twice INTRO2's length - the live probe plays it through in real time and the review render
     # draws it frame by frame on a software GPU
     timeout-minutes: 45
+    env:
+      # DFO-83/DFO-11: every step that downloads or launches the browser must agree on where it
+      # lives - a path under the checkout, not the sandboxed steps' default (and torn-down) $HOME
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -58,7 +65,15 @@ jobs:
         # esbuild's own postinstall is the only one present (checked every installed package.json) and needs
         # no network on this locked tree - see tools/containedRun.sh for why; runs inside the full boundary
         run: tools/containedRun.sh npm rebuild
-      - run: npx playwright install --with-deps chromium
+      - name: Install Playwright's Chromium browser
+        # DFO-83/DFO-11: the browser download only (no --with-deps) - credential-free, env-allowlisted,
+        # same acquisition mode as npm ci above. The OS library install below needs real sudo/apt and
+        # cannot run in this boundary at all, so it stays a separate, unwrapped step - see
+        # tools/containedRun.sh's "PLAYWRIGHT SPLIT" for why splitting this one command is correct
+        # rather than exempting all of it.
+        run: tools/containedRun.sh --allow-network npx playwright install chromium
+      - name: Install Chromium's OS-level dependencies
+        run: npx playwright install-deps chromium
       # INTRO3b: the runner image carries ffmpeg; apt is asked only where it does not (one run spent 15 of the job's
       # 25 minutes in `apt-get update` and was cancelled before a probe ran)
       - run: which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)

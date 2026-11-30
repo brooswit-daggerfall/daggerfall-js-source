@@ -123,3 +123,8 @@ Thumbs.db
 desktop.ini
 # the private server bundles (scripts/privateRelay.mjs)
 app/private/
+
+# DFO-83/DFO-11: intro-quality.yml's PLAYWRIGHT_BROWSERS_PATH - the downloaded Chromium binary,
+# pointed at the checkout instead of the default $HOME so it survives tools/containedRun.sh's
+# per-invocation $HOME teardown. Never commit - it's a downloaded binary, not source.
+.playwright-browsers/

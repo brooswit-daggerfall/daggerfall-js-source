@@ -5,11 +5,15 @@
 #   tools/containedRun.sh <command>                    network DENIED (default) - repository and
 #                                                       dependency LIFECYCLE code (lint, types, a
 #                                                       test shard, a build, a sweep, `npm rebuild`).
-#   tools/containedRun.sh --allow-network <command>     network ALLOWED - the ONE step that needs
-#                                                       it (`npm ci --ignore-scripts`, acquisition
-#                                                       only, no lifecycle scripts). See "DEPENDENCY
-#                                                       ACQUISITION vs. LIFECYCLE EXECUTION" below
-#                                                       for why both modes share this one script.
+#   tools/containedRun.sh --allow-network <command>     network ALLOWED - steps that need network
+#                                                       but no lifecycle script and no system
+#                                                       privilege: `npm ci --ignore-scripts`
+#                                                       (dependency acquisition) and
+#                                                       `npx playwright install chromium` (the
+#                                                       browser download only, not `--with-deps` -
+#                                                       see "PLAYWRIGHT SPLIT" below). See
+#                                                       "DEPENDENCY ACQUISITION vs. LIFECYCLE
+#                                                       EXECUTION" below for why these share a mode.
 # Both modes apply:
 #   1. an ENVIRONMENT ALLOWLIST — `bwrap --clearenv` starts the sandboxed process with NO
 #      environment at all, then only the names below are re-added with `--setenv`, so any
@@ -229,12 +233,37 @@
 #     neither touches $RUNNER_TEMP, so neither sets either variable and it is not bound in at all.
 #   - intro-quality.yml: `npm ci --ignore-scripts`/`npm rebuild`, the intro's own tests, the audio
 #     landmark check, the live probe, and the review capture - same as eg-sweep.yml, none of these
-#     touch $RUNNER_TEMP.
-# It must NOT wrap `npx playwright install --with-deps chromium` or the `which ffmpeg || apt-get
-# install` step: both need real network AND real system-level write access (`--with-deps`/apt
-# write to /var/lib/dpkg, /etc/apt - not something any $HOME/credential-isolation model addresses,
-# and not bound into this sandbox's filesystem allowlist at all), so neither fits either mode of
-# this script. They stay in a separate, unwrapped step as before.
+#     touch $RUNNER_TEMP. The Playwright BROWSER download now also runs through this script
+#     (`--allow-network npx playwright install chromium`) - see "PLAYWRIGHT SPLIT" below.
+# It must NOT wrap `npx playwright install-deps chromium` (REVIEW FIX, DFO-83 56690: the full
+# `npx playwright install --with-deps chromium` previously ran entirely outside this script with
+# the real inherited environment and filesystem - "it needs network/system writes" is not a valid
+# reason to exempt the WHOLE command when only HALF of it actually needs that) or the
+# `which ffmpeg || apt-get install` step: both need real system-level write access (apt writes to
+# /var/lib/dpkg, /etc/apt - not something any $HOME/credential-isolation model addresses, and not
+# bound into this sandbox's filesystem allowlist at all), so neither fits either mode of this
+# script. They stay in a separate, unwrapped step as before.
+#
+# PLAYWRIGHT SPLIT (REVIEW FIX, DFO-83 56690): `playwright install --with-deps` does two
+# unrelated things - downloads the Chromium BROWSER binary (needs network, writes to Playwright's
+# own cache dir, no system privilege) and installs OS-level shared libraries Chromium needs to run
+# (needs real `sudo`/apt, real system paths) - and only the second one is actually incompatible
+# with this sandbox. Split into two workflow steps: the browser download now runs
+# `tools/containedRun.sh --allow-network npx playwright install chromium` (credential-free,
+# env-allowlisted, same as the `npm ci` acquisition phase); `npx playwright install-deps chromium`
+# (system libraries only) stays separate and fully unwrapped, since `sudo apt-get` cannot run
+# inside this sandbox at all (no sudo, no apt state bound in) regardless of mode. The one
+# remaining wrinkle this creates: the browser download's own $HOME is a fresh, empty tmpfs that is
+# torn down the moment that one invocation exits (same as every other call through this script),
+# so Playwright's DEFAULT cache location (under $HOME) would vanish before the later, separately
+# sandboxed test/probe/capture steps ever got to use it. Fixed by pointing
+# `PLAYWRIGHT_BROWSERS_PATH` (Playwright's own documented override for where it stores and looks
+# for browsers) at a path under $ROOT instead of the default $HOME location - $ROOT is bound in at
+# the same real, persistent path on every single invocation of this script, unlike $HOME, so the
+# download step's result is still there for every later step that launches the browser. The
+# workflow sets this once, at the job level, so every step - the download and every later
+# launch - agrees on where to look. `PLAYWRIGHT_BROWSERS_PATH` is in the env allowlist below for
+# exactly this reason.
 #
 # Usage (once this design is reviewed and the execution hold is explicitly released):
 #   tools/containedRun.sh --allow-network npm ci --ignore-scripts
@@ -305,7 +334,18 @@ fi
 # credential-shaped survives `--clearenv`. HOME keeps its real path STRING (tools that expect it
 # to look like a normal home directory keep working); what changes is what that path resolves to
 # inside the sandbox - a fresh, empty tmpfs (see the bind list below), not this list.
-ALLOW_VARS=(PATH HOME LANG LC_ALL TERM TMPDIR PWD SHLVL USER LOGNAME CI NODE_OPTIONS NODE_ENV RUNNER_TEMP RUNNER_TOOL_CACHE)
+# NODE_OPTIONS is deliberately NOT here (REVIEW FIX, DFO-83 56690): it is not a plain value like
+# the others - Node applies it to every invocation it affects, and it can carry a code-preloading
+# flag (`--require=<path>`, `--experimental-loader=<path>`, ...), not just a harmless tuning flag.
+# Passing it through would let anything that set it in the outer environment run arbitrary code on
+# every `node`/`npm` call made inside the sandbox - including during the network-ALLOWED
+# acquisition phase, which is exactly the credential-free guarantee that phase exists for. Nothing
+# in this repository's own scripts or workflows sets or relies on it (checked); if a real future
+# need for it appears, it should be reasoned about on its own, not folded back into this blanket
+# list. PLAYWRIGHT_BROWSERS_PATH is here for the opposite reason: a plain path, no execution
+# implication, needed so a Playwright browser downloaded by one sandboxed invocation is still
+# findable by a later one - see "PLAYWRIGHT SPLIT" above.
+ALLOW_VARS=(PATH HOME LANG LC_ALL TERM TMPDIR PWD SHLVL USER LOGNAME CI NODE_ENV RUNNER_TEMP RUNNER_TOOL_CACHE PLAYWRIGHT_BROWSERS_PATH)
 ENV_ARGS=()
 for v in "${ALLOW_VARS[@]}"; do
   [ -n "${!v+x}" ] && ENV_ARGS+=(--setenv "$v" "${!v}")
