@@ -8,7 +8,9 @@
 // answer is a miss, never an error.
 
 import { fnv1a } from '../../formats/fnv1a.js';
-// GENERATED and gitignored (scripts/firstVisitPins.mjs: npm install, every build, each dev page load). Imported, never
+// GENERATED and gitignored (scripts/firstVisitPins.mjs: DFO-83/DFO-11 - the pretest/pretest:shard/
+// pretest:changed/pretypes npm hooks, every build, each dev page load; no longer npm install's
+// postinstall, which ran it uncontained during CI's networked dependency phase). Imported, never
 // awaited: a top-level await makes every graph that imports this one async, and WebKit before Safari 27 resolves a
 // second import() of such a graph before it has run (WebKit bug 242740) - the menu's warm-up and Play both import the
 // world, so on an iPhone before iOS 27 bootWorld ran before its classes existed (WEBKIT-TLA; the build refuses one:

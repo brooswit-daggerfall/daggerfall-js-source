@@ -5,10 +5,13 @@
 // again on their next launch; a build that did not change it keeps them. Nobody bumps a version by hand.
 //
 // Who writes it:
-//   - this script, run explicitly (DFO-83/DFO-11: no longer npm's own postinstall - that ran this repository's own
-//     code, uncontained, during npm ci's networked install phase; it now only runs inside tools/containedRun.sh's
-//     boundary): every retained workflow's own "FIRST-VISIT pins" step calls it directly, every job, so every
-//     checkout has the module before lint, the types or a test reads it;
+//   - this script, run explicitly (DFO-83/DFO-11: no longer npm's own top-level postinstall - that ran this
+//     repository's own code, uncontained, during npm ci's networked install phase):
+//       - in CI, every retained workflow's own "FIRST-VISIT pins" step calls it directly, every job, inside
+//         tools/containedRun.sh's boundary, so every checkout has the module before lint, the types or a test reads it;
+//       - locally, package.json's pretest/pretest:shard/pretest:changed/pretypes hooks call it before the
+//         corresponding script runs (a plain `npm install` no longer generates it at all - the file is gitignored, so
+//         a fresh worktree has nothing until one of these runs, or `node scripts/firstVisitPins.mjs` directly);
 //   - every Vite build and dev server (firstVisitPinsPlugin, a vite.config.js plugin): the build writes it at its start
 //     and the bundle takes the pins computed then, never what install left; the dev server computes them again for each
 //     page load (each page's HTML drops the module it served), so a dev edit is a new key at the next load, as an update is.
