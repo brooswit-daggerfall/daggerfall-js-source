@@ -9,7 +9,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/privateRelay.mjs",
+    "prebuild:staging": "node scripts/buildTag.mjs",
     "build:staging": "vite build --config vite.config.staging.js",
+    "postbuild:staging": "git checkout -- src/buildTag.js",
     "preview": "vite preview",
     "pretest": "node scripts/firstVisitPins.mjs",
     "test": "node tools/testShards.mjs 1/1",
