@@ -1,0 +1,190 @@
+name: Staging Runner Isolation Preflight
+
+# DFO-88: generic smoke-only preflight for DFO-87's hosted preview. Verifies
+# the GitHub-hosted runner + container isolation posture before any real
+# build/deploy work is staged. No game code, package install, checkout,
+# asset, release or credential step belongs in this file.
+#
+# Trigger is deliberately narrow: push to staging, AND this exact file's own
+# path. workflow_dispatch is NOT used here - GitHub only exposes a manual
+# "Run workflow" button for a workflow that already exists on the
+# repository's default branch (main), so workflow_dispatch would be a no-op
+# until a separate, explicit default-branch change adds it. Until that
+# happens, the only way this job runs at all is a push to staging that
+# touches this file.
+#
+# Isolation is enforced with an explicit `docker run` invoked from the bare
+# GitHub-hosted VM, NOT the jobs.<job>.container field: GitHub's own docs
+# say `--network` is not a supported container-resource option there (the
+# runner manages that container's network itself), so --network=none placed
+# in `container.options` would silently not take effect. Running `docker
+# run --network none ...` directly as a step avoids that managed container
+# entirely and gives full, verifiable control over every isolation flag.
+# No `-v`/`--mount` is ever passed, so no host path or the Docker socket is
+# ever bind-mounted into the probed container.
+on:
+  push:
+    branches:
+      - staging
+    paths:
+      - ".github/workflows/staging-runner-isolation-preflight.yml"
+
+permissions: {}
+
+concurrency:
+  group: staging-runner-isolation-preflight
+  cancel-in-progress: true
+
+env:
+  # Pinned by digest, not tag: this is the manifest-list digest that
+  # `alpine:3.20` resolved to on Docker Hub as of 2026-12-01 (verified live
+  # against registry-1.docker.io; re-verify before relying on this pin
+  # again later). A benign, widely-used base image with no game/project
+  # code baked in.
+  SMOKE_IMAGE: alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+  # Shared flags for every probe invocation: no network, no capabilities,
+  # no privilege escalation, read-only root fs, non-root (nobody) user, and
+  # no `-v`/`--mount` of any kind.
+  SMOKE_FLAGS: >-
+    --rm -i
+    --network none
+    --cap-drop ALL
+    --security-opt no-new-privileges
+    --read-only
+    --user 65534:65534
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Record host and image versions
+        run: |
+          echo "--- host uname ---"
+          uname -a
+          echo "--- docker version ---"
+          docker version
+          echo "--- image os-release (same isolation flags as every probe below) ---"
+          docker run $SMOKE_FLAGS "$SMOKE_IMAGE" sh -s <<'EOF'
+          cat /etc/os-release
+          id
+          EOF
+
+      - name: Verify docker inspect agrees with the configured isolation flags
+        run: |
+          # Config-level assertion (docker's own view of what was actually
+          # configured), distinct from the in-container runtime probes
+          # below. Uses `docker create` (never starts/executes the
+          # container) purely to inspect the resulting HostConfig/Config.
+          cid=$(docker create $SMOKE_FLAGS "$SMOKE_IMAGE" true)
+          trap 'docker rm -f "$cid" >/dev/null 2>&1' EXIT
+          netmode=$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")
+          readonly=$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")
+          privileged=$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")
+          capdrop=$(docker inspect -f '{{json .HostConfig.CapDrop}}' "$cid")
+          mounts=$(docker inspect -f '{{json .Mounts}}' "$cid")
+          user=$(docker inspect -f '{{.Config.User}}' "$cid")
+          echo "NetworkMode=$netmode ReadonlyRootfs=$readonly Privileged=$privileged CapDrop=$capdrop Mounts=$mounts User=$user"
+          fail=0
+          [ "$netmode" = "none" ] || { echo "FAIL: HostConfig.NetworkMode is not none: $netmode"; fail=1; }
+          [ "$readonly" = "true" ] || { echo "FAIL: HostConfig.ReadonlyRootfs is not true: $readonly"; fail=1; }
+          [ "$privileged" = "false" ] || { echo "FAIL: HostConfig.Privileged is not false: $privileged"; fail=1; }
+          [ "$capdrop" = '["ALL"]' ] || { echo "FAIL: HostConfig.CapDrop is not exactly [\"ALL\"]: $capdrop"; fail=1; }
+          [ "$mounts" = "[]" ] || { echo "FAIL: container has configured Mounts (expected none): $mounts"; fail=1; }
+          [ "$user" = "65534:65534" ] || { echo "FAIL: Config.User is not 65534:65534: $user"; fail=1; }
+          if [ "$fail" = "1" ]; then
+            exit 1
+          fi
+          echo "OK: docker inspect confirms NetworkMode=none, ReadonlyRootfs=true, Privileged=false, CapDrop=[ALL], no configured Mounts, User=65534:65534"
+
+      - name: Verify non-root
+        run: |
+          docker run $SMOKE_FLAGS "$SMOKE_IMAGE" sh -s <<'EOF'
+          uid="$(id -u)"
+          if [ "$uid" = "0" ]; then
+            echo "FAIL: container is running as root (uid 0)"
+            exit 1
+          fi
+          echo "OK: non-root, uid=$uid gid=$(id -g)"
+          EOF
+
+      - name: Verify no capabilities / privileged mode
+        run: |
+          docker run $SMOKE_FLAGS "$SMOKE_IMAGE" sh -s <<'EOF'
+          caps="$(cat /proc/self/status | grep -i "^CapEff" || true)"
+          echo "$caps"
+          if [ -z "$caps" ]; then
+            echo "FAIL: could not read CapEff from /proc/self/status"
+            exit 1
+          fi
+          case "$caps" in
+            *0000000000000000) echo "OK: effective capability set is empty" ;;
+            *) echo "FAIL: effective capability set is not empty: $caps"; exit 1 ;;
+          esac
+          EOF
+
+      - name: Verify network is disabled
+        run: |
+          # Positively asserts the running probe's own interface
+          # enumeration rather than inferring isolation from a wget
+          # failure against a public IP/hostname (that approach fails
+          # open on a transient/firewalled result that merely looks like
+          # isolation). `docker inspect` above already asserts the
+          # configured HostConfig.NetworkMode=none at the config level;
+          # this step asserts what the running container itself observes,
+          # using /sys/class/net, which is always present via sysfs and
+          # requires no extra tooling (unlike `ip`, which Alpine does not
+          # ship by default). Fails closed if enumeration itself fails or
+          # returns nothing.
+          docker run $SMOKE_FLAGS "$SMOKE_IMAGE" sh -s <<'EOF'
+          ifaces="$(ls /sys/class/net 2>/dev/null)"
+          if [ -z "$ifaces" ]; then
+            echo "FAIL: could not enumerate network interfaces"
+            exit 1
+          fi
+          if [ "$ifaces" != "lo" ]; then
+            echo "FAIL: unexpected network interface(s) present: $ifaces"
+            exit 1
+          fi
+          echo "OK: network interface enumeration succeeded and shows exactly lo"
+          EOF
+
+      - name: Verify filesystem is read-only where practical
+        run: |
+          docker run $SMOKE_FLAGS "$SMOKE_IMAGE" sh -s <<'EOF'
+          if [ ! -d /tmp ]; then
+            echo "FAIL: /tmp is missing, cannot probe writability"
+            exit 1
+          fi
+          if touch /tmp/isolation-write-test 2>/dev/null; then
+            echo "FAIL: /tmp is writable - root filesystem is not read-only"
+            rm -f /tmp/isolation-write-test
+            exit 1
+          fi
+          echo "OK: /tmp (normally world-writable) rejected a write - root filesystem is read-only"
+          EOF
+
+      - name: Verify no Docker socket or unexpected host mounts
+        run: |
+          docker run $SMOKE_FLAGS "$SMOKE_IMAGE" sh -s <<'EOF'
+          if [ -e /var/run/docker.sock ]; then
+            echo "FAIL: /var/run/docker.sock is present in the container"
+            exit 1
+          fi
+          echo "--- mount table ---"
+          cat /proc/mounts
+          # No -v/--mount was ever passed, so the only allowed mountpoints
+          # are the container's own rootfs, the standard kernel/pseudo
+          # filesystems, and the usual /etc identity bind-mounts Docker
+          # itself always manages. Anything else is an unexpected mount.
+          unexpected=0
+          while read -r _src mnt _fstype _opts _ _; do
+            case "$mnt" in
+              "/"|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/run|/run/*|/etc/resolv.conf|/etc/hosts|/etc/hostname) ;;
+              *) echo "FAIL: unexpected mount: $mnt"; unexpected=1 ;;
+            esac
+          done < /proc/mounts
+          if [ "$unexpected" = "1" ]; then
+            exit 1
+          fi
+          echo "OK: no docker.sock, no mounts outside the expected rootfs/pseudo-fs set"
+          EOF
