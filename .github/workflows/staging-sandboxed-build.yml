@@ -1,0 +1,438 @@
+name: Staging Sandboxed Build
+
+# DFO-90: builds the exact DFO-87-approved two-entry staging source
+# (8e08157e3bec9ecba21a45f5715e1ab992b8207f) inside a fully disposable,
+# network-denied container, after DFO-89's generic runner/container
+# isolation preflight (run 46761717718) passed clean on this same
+# GitHub-hosted runner + docker-run isolation boundary.
+#
+# This workflow is DRAFTED ONLY (local commit, not pushed, not run) and is
+# not authorized to execute until Tayne separately clears it, per DFO-90's
+# brief. It does not touch, release, or depend on DFO-83's still-open
+# publication/execution hold: it reuses none of that ticket's in-repo
+# containment design (tools/containedRun.sh), and builds its own isolation
+# boundary the same way DFO-88/DFO-89 did - a bare `docker run`/`docker
+# create` invoked directly from the GitHub-hosted VM, never
+# jobs.<job>.container (GitHub does not honour `--network` there).
+#
+# DEPENDENCY ACQUISITION vs. EXECUTION (two Docker build stages, same
+# pinned base image, so a native dependency - e.g. an optional
+# platform-specific binary that `npm ci` resolves - is compiled/selected
+# for the SAME musl/alpine environment it later runs in, not resolved on
+# the ubuntu-24.04 runner's glibc and then copied into an incompatible
+# container):
+#   - "acquire" stage: `npm ci --ignore-scripts` only, against the
+#     committed package-lock.json, from the public npm registry (see
+#     package-lock.json's resolved registry.npmjs.org entries - no private
+#     registry, no .npmrc override exists in this repo). --ignore-scripts
+#     means no package postinstall and no project script runs here - this
+#     stage acquires dependencies, nothing else. `docker build` itself has
+#     normal network access for this (pulling the base image, this acquire
+#     RUN, and the sandbox stage's `apk add git`) - only the FINAL
+#     execution container is network-denied; that split is the point.
+#   - "sandbox" stage: COPY-only (no bind mount of the runner's checkout -
+#     "Docker copy, not a host workspace bind"). Carries the repo's own
+#     clean checkout, pinned to the exact approved source SHA by a plain,
+#     hand-rolled `git fetch`/`checkout` (not actions/checkout - see the
+#     checkout step's own comment for why), run with no system/user
+#     gitconfig and a fresh empty HOME, so nothing is ever authenticated
+#     and no credential helper exists to fall back on - the checkout is
+#     clean, but it is still a real `.git` (needed by scripts/buildTag.mjs's
+#     `git rev-parse --short=12 HEAD` and by `postbuild:staging`'s
+#     `git checkout -- src/buildTag.js`), not merely a tarball of files.
+#
+# The only command ever run inside the disposable sandbox container is
+# `npm run build:staging` (which chains prebuild:staging -> build:staging
+# -> postbuild:staging per package.json) - nothing else, and never with
+# network, a capability grant, a credential, a bind mount, or the Docker
+# socket.
+on:
+  push:
+    branches:
+      - staging
+    paths:
+      - ".github/workflows/staging-sandboxed-build.yml"
+
+permissions: {}
+
+concurrency:
+  group: staging-sandboxed-build
+  cancel-in-progress: true
+
+env:
+  # Pinned by digest, not tag: the manifest-list digest `node:22.12.0-alpine`
+  # resolved to on Docker Hub as of 2026-12-01 (verified live against
+  # registry-1.docker.io; re-verify before relying on this pin again
+  # later). 22.12.0 satisfies this repo's own package.json "engines":
+  # "^20.19.0 || >=22.12.0". Used for BOTH Docker stages below, so
+  # acquisition and execution share one environment end to end.
+  BUILD_IMAGE: node@sha256:51eff88af6dff26f59316b6e356188ffa2c422bd3c3b76f2556a2e7e89d080bd
+  # The exact DFO-87-approved commit this workflow builds, regardless of
+  # whatever else may later land on `staging` - this workflow's own-path
+  # trigger means it only re-fires on an edit to this file, at which point
+  # `staging` could have moved for unrelated reasons; pinning the source
+  # checkout keeps this workflow building only what was actually reviewed.
+  APPROVED_SOURCE_SHA: 8e08157e3bec9ecba21a45f5715e1ab992b8207f
+  REPO_URL: https://github.com/brooswit-daggerfall/daggerfall-js-source.git
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: "Checkout exact DFO-87-approved source (plain, token-free git fetch) and verify it"
+        # Not actions/checkout: DFO-90 review #56884/#56886 found that
+        # action reads its `token` input via
+        # `core.getInput('token', {required: true})`, which throws on an
+        # empty string even though the input has a default - passing
+        # `token: ''` crashes the step before any fetch happens, it does
+        # not make the fetch anonymous. A hand-rolled fetch has no such
+        # input-validation surface, and never touches `github.token`,
+        # `GITHUB_TOKEN`, or any credential at all - there is nothing to
+        # make anonymous because nothing authenticated is ever attempted.
+        #
+        # DFO-90 review #56888: HOME + GIT_CONFIG_NOSYSTEM alone still let
+        # git read an inherited $XDG_CONFIG_HOME/git/config, and left
+        # GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM (env overrides git itself
+        # defines) and credential prompting unaddressed. Scrubbed fully
+        # below: GIT_CONFIG_NOSYSTEM plus pointing GIT_CONFIG_GLOBAL and
+        # GIT_CONFIG_SYSTEM at /dev/null means git has no global/system
+        # config file to read even if HOME/XDG_CONFIG_HOME were somehow
+        # still inherited; a fresh empty HOME and XDG_CONFIG_HOME remove
+        # that inheritance anyway, in both the legacy ($HOME/.gitconfig)
+        # and XDG ($XDG_CONFIG_HOME/git/config) locations; GIT_TERMINAL_PROMPT=0
+        # and GIT_ASKPASS=/bin/true mean a credential prompt can never
+        # block or silently succeed - "without auth/config inheritance"
+        # is enforced by construction, not by an option that discards a
+        # credential afterward.
+        #
+        # DFO-90 review #56895: this used to be two steps, with the
+        # verification in the second one. Each `run:` block is its own
+        # fresh shell - `export`s from one step never reach the next -
+        # so that second step was checking the *runner's* ambient git
+        # config, not the scrubbed environment the fetch actually ran
+        # under. One step, one shell: the verification below runs under
+        # the exact same exports as the fetch above.
+        run: |
+          export GIT_CONFIG_NOSYSTEM=1
+          export GIT_CONFIG_GLOBAL=/dev/null
+          export GIT_CONFIG_SYSTEM=/dev/null
+          export HOME="$RUNNER_TEMP/git-home"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/git-xdg-config"
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_ASKPASS=/bin/true
+          mkdir -p "$HOME" "$XDG_CONFIG_HOME" repo
+          cd repo
+          git init -q
+          git remote add origin "$REPO_URL"
+          git fetch --depth 1 origin "$APPROVED_SOURCE_SHA"
+          git checkout -q FETCH_HEAD
+          echo "--- resolved git config (every origin must be this repo's own .git/config) ---"
+          git config --list --show-origin
+
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$APPROVED_SOURCE_SHA" ]; then
+            echo "FAIL: checked-out HEAD ($actual) does not match pinned APPROVED_SOURCE_SHA ($APPROVED_SOURCE_SHA)"
+            exit 1
+          fi
+          if git config -l | grep -qi 'credential\|authorization\|extraheader'; then
+            echo "FAIL: checkout left a credential/authorization entry in git config"
+            exit 1
+          fi
+          # Re-verify every resolved config entry's origin is this repo's
+          # own local .git/config - nothing from a global, system, or XDG
+          # path leaked in despite the scrub above, still in effect here.
+          bad_origin="$(git config --list --show-origin | grep -v '^file:\.git/config' || true)"
+          if [ -n "$bad_origin" ]; then
+            echo "FAIL: git config resolved entries from outside this repo's own .git/config:"
+            echo "$bad_origin"
+            exit 1
+          fi
+          echo "OK: HEAD == $actual, no persisted credential/authorization, every config entry originates from this repo's own .git/config"
+
+      - name: "Prune the checkout's .git object store to only the build-tag chain"
+        # DFO-90 review: .dockerignore (next step) keeps server/,
+        # server-account/, and app/ out of the WORKING TREE the image
+        # copies, but .git/objects is a different thing - it is a packed
+        # object database holding every blob/tree reachable from this
+        # commit, including the full content of those excluded trees,
+        # and .git is deliberately carried into the image (build-tag
+        # hooks need a real git repo). Excluding working-tree paths does
+        # nothing to that packed object store, so the image would still
+        # physically contain the excluded content, just not checked out.
+        #
+        # Tested empirically against this exact repo/SHA: neither
+        # --filter=blob:none (direct-SHA fetch, or a ref fetch followed
+        # by checkout of an older SHA) nor cone-mode sparse-checkout with
+        # index.sparse=true prevented git from fetching every blob during
+        # `git checkout <sha>` - git's lazy-fetch for a non-tip checkout
+        # requests missing objects in one eager batch that isn't scoped
+        # to the sparse-checkout cone. Re-verify this if git's partial-clone
+        # behavior changes before relying on a filtered fetch instead.
+        #
+        # What actually works, verified the same way: after checkout,
+        # repack the local object store down to only the objects the
+        # build-tag mechanism can ever touch - the commit, its root tree,
+        # and the chain down to the one file postbuild:staging restores
+        # (src/buildTag.js) - then discard every other object. The
+        # kept objects are a handful of KB; a real git history/tree for
+        # this repo is hundreds of MB. `git rev-parse HEAD` only needs
+        # the commit object; `git checkout -- src/buildTag.js` only
+        # needs the tree chain + blob down to that one path - neither
+        # touches server/, server-account/, app/, or anything else, and
+        # the root/parent tree objects keep their ORIGINAL bytes (and
+        # thus identical SHAs) even though they now point to objects
+        # this store no longer has - git tolerates that as long as
+        # nothing tries to read into the missing subtrees, which nothing
+        # here does.
+        run: |
+          cd repo
+          sha="$(git rev-parse HEAD)"
+          root_tree="$(git rev-parse HEAD^{tree})"
+          src_tree="$(git rev-parse HEAD:src)"
+          buildtag_blob="$(git rev-parse HEAD:src/buildTag.js)"
+
+          minimal_dir="$RUNNER_TEMP/git-pack-minimal"
+          rm -rf "$minimal_dir"
+          mkdir -p "$minimal_dir"
+          printf '%s\n%s\n%s\n%s\n' "$sha" "$root_tree" "$src_tree" "$buildtag_blob" \
+            | git pack-objects --non-empty "$minimal_dir/minimal"
+
+          rm -f .git/objects/pack/*.pack .git/objects/pack/*.idx .git/objects/pack/*.rev
+          mv "$minimal_dir"/minimal-*.pack .git/objects/pack/
+          mv "$minimal_dir"/minimal-*.idx .git/objects/pack/
+          mv "$minimal_dir"/minimal-*.rev .git/objects/pack/ 2>/dev/null || true
+          find .git/objects -mindepth 1 -maxdepth 1 -type d ! -name pack -exec rm -rf {} +
+
+          echo "--- post-prune .git size ---"
+          du -sh .git
+
+          fail=0
+          if git cat-file -e "$sha" 2>/dev/null && git cat-file -e "$buildtag_blob" 2>/dev/null; then
+            echo "OK: commit and src/buildTag.js blob still present"
+          else
+            echo "FAIL: pruning removed an object the build-tag chain needs"
+            fail=1
+          fi
+          # Spot-check: a blob from the excluded server/ tree must now be
+          # genuinely unreadable, not merely unchecked-out.
+          excluded_blob="$(git rev-parse "$sha:server/src/relay.js" 2>/dev/null || true)"
+          if [ -n "$excluded_blob" ] && git cat-file -e "$excluded_blob" 2>/dev/null; then
+            echo "FAIL: server/src/relay.js's blob is still present in the pruned object store"
+            fail=1
+          fi
+          if [ "$(git rev-parse --short=12 HEAD)" != "${sha:0:12}" ]; then
+            echo "FAIL: git rev-parse --short=12 HEAD no longer resolves correctly after pruning"
+            fail=1
+          fi
+          echo "test-write" >> src/buildTag.js
+          if ! git checkout -q -- src/buildTag.js || ! grep -q "BUILD_TAG" src/buildTag.js; then
+            echo "FAIL: postbuild:staging's restore path (git checkout -- src/buildTag.js) no longer works after pruning"
+            fail=1
+          fi
+          if [ "$fail" = "1" ]; then
+            exit 1
+          fi
+          echo "OK: build-tag chain intact, excluded-tree blob unreadable, restore path still works"
+
+      - name: "Write the sandbox Dockerfile and its build-context excludes"
+        # Not repo files: kept out of the tracked tree so this workflow's
+        # own-path trigger filter only needs to name itself, and so the
+        # approved-source checkout above never needs to carry build
+        # tooling it didn't originally ship with.
+        run: |
+          # DFO-90 review #56889: a blanket `COPY . .` staged the exact
+          # approved source tree's server/ (incl. server/src/relay.js)
+          # and server-account/ into the sandbox image - the relay and
+          # account material the brief says must never be staged, plus
+          # app/ (the unrelated separate Electron desktop app). None of
+          # the three are imported by build:staging; .dockerignore keeps
+          # them out of the build context Docker ever sees, rather than
+          # trusting the build to merely not read them. `.git` is
+          # deliberately NOT excluded - buildTag.mjs and postbuild:staging
+          # need it.
+          cat > repo/.dockerignore <<'EOF'
+          server/
+          server-account/
+          app/
+          EOF
+
+          cat > "$RUNNER_TEMP/Dockerfile" <<'EOF'
+          # syntax: two stages, same pinned base image.
+          ARG BUILD_IMAGE
+          FROM ${BUILD_IMAGE} AS acquire
+          WORKDIR /repo
+          COPY package.json package-lock.json ./
+          RUN npm ci --ignore-scripts
+
+          FROM ${BUILD_IMAGE} AS sandbox
+          # git is required by scripts/buildTag.mjs (prebuild:staging) and
+          # by postbuild:staging's `git checkout -- src/buildTag.js`; the
+          # official node:alpine image does not ship it. Installed at
+          # image-build time only (network allowed here) - never at
+          # container-run time (network denied there).
+          RUN apk add --no-cache git
+          WORKDIR /repo
+          COPY --from=acquire /repo/node_modules ./node_modules
+          COPY . .
+          # WORKDIR created /repo as root, and the two COPYs above ran
+          # before this, so /repo and everything under it is still
+          # root-owned at this point. vite build:staging creates NEW
+          # paths at runtime - dist/, node_modules/.vite - that the
+          # non-root `node` user below must be able to write, so give it
+          # ownership of the whole tree now, as the last root step.
+          RUN chown -R node:node /repo
+          USER node
+          CMD ["npm", "run", "build:staging"]
+          EOF
+          echo "Dockerfile written to $RUNNER_TEMP/Dockerfile"
+
+      - name: "Build the disposable sandbox image (network allowed: image pull, npm ci, apk add git only)"
+        run: |
+          docker build \
+            --build-arg "BUILD_IMAGE=$BUILD_IMAGE" \
+            -f "$RUNNER_TEMP/Dockerfile" \
+            -t staging-sandboxed-build:local \
+            repo
+
+      - name: "Verify excluded trees (server/, server-account/, app/) are absent from the built image"
+        # DFO-90 review #56893: the prior version of this check used
+        # `docker run --entrypoint sh ... -c ...`, which starts the image
+        # and executes `sh` inside it - that's a second thing executing
+        # in the sandbox, contradicting "only npm run build:staging ever
+        # runs inside it". `docker create` never starts/executes
+        # anything; `docker cp` reads a created container's filesystem
+        # as plain file I/O, not a process run inside it. Nothing in the
+        # sandbox image is ever executed by this step.
+        run: |
+          cid=$(docker create staging-sandboxed-build:local)
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          rm -rf "$RUNNER_TEMP/image-repo"
+          docker cp "$cid":/repo "$RUNNER_TEMP/image-repo"
+
+          fail=0
+          for d in server server-account app; do
+            if [ -e "$RUNNER_TEMP/image-repo/$d" ]; then
+              echo "FAIL: excluded tree /repo/$d is present in the built image"
+              fail=1
+            fi
+          done
+          if [ "$fail" = "1" ]; then exit 1; fi
+          echo "OK: server/, server-account/ and app/ are all absent from the built image"
+
+      - name: "Create the execution container and verify its isolation posture (docker inspect, not yet started)"
+        run: |
+          cid=$(docker create \
+            --network none \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --user node:node \
+            staging-sandboxed-build:local)
+          echo "$cid" > "$RUNNER_TEMP/cid"
+
+          netmode=$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")
+          privileged=$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")
+          capdrop=$(docker inspect -f '{{json .HostConfig.CapDrop}}' "$cid")
+          mounts=$(docker inspect -f '{{json .Mounts}}' "$cid")
+          user=$(docker inspect -f '{{.Config.User}}' "$cid")
+          echo "NetworkMode=$netmode Privileged=$privileged CapDrop=$capdrop Mounts=$mounts User=$user"
+
+          fail=0
+          [ "$netmode" = "none" ] || { echo "FAIL: HostConfig.NetworkMode is not none: $netmode"; fail=1; }
+          [ "$privileged" = "false" ] || { echo "FAIL: HostConfig.Privileged is not false: $privileged"; fail=1; }
+          [ "$capdrop" = '["ALL"]' ] || { echo "FAIL: HostConfig.CapDrop is not exactly [\"ALL\"]: $capdrop"; fail=1; }
+          [ "$mounts" = "[]" ] || { echo "FAIL: container has configured Mounts (expected none - no -v/--mount was ever passed): $mounts"; fail=1; }
+          [ "$user" = "node:node" ] || { echo "FAIL: Config.User is not node:node: $user"; fail=1; }
+          if [ -e /var/run/docker.sock ] && docker inspect -f '{{json .Mounts}}' "$cid" | grep -q docker.sock; then
+            echo "FAIL: docker.sock is mounted into the container"; fail=1
+          fi
+          if [ "$fail" = "1" ]; then
+            docker rm -f "$cid" >/dev/null 2>&1
+            exit 1
+          fi
+          echo "OK: NetworkMode=none, Privileged=false, CapDrop=[ALL], no Mounts, User=node:node, no docker.sock"
+
+      - name: "Run the sandboxed build (network denied) and extract the static output"
+        run: |
+          cid="$(cat "$RUNNER_TEMP/cid")"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+
+          if ! docker start -a "$cid"; then
+            echo "FAIL: npm run build:staging exited non-zero inside the sandbox"
+            exit 1
+          fi
+
+          rm -rf dist
+          docker cp "$cid":/repo/dist ./dist
+
+      - name: Confirm output is exactly the two staging entries, with the expected exclusions
+        run: |
+          fail=0
+          html_count=$(find dist -type f -name '*.html' | wc -l)
+          if [ "$html_count" -ne 2 ]; then
+            echo "FAIL: expected exactly 2 HTML entries in dist/, found $html_count"
+            fail=1
+          fi
+          [ -f dist/index.html ] || { echo "FAIL: dist/index.html (landing) missing"; fail=1; }
+          [ -f dist/play/index.html ] || { echo "FAIL: dist/play/index.html (main) missing"; fail=1; }
+          if [ -d dist/private ]; then
+            echo "FAIL: dist/private exists - the relay bundling step (privateRelay.mjs) must not have run"
+            fail=1
+          fi
+          echo "--- full dist/ listing (manifest) ---"
+          find dist -type f | sort
+
+          # No game data (ARENA2), no relay/account/Workers/payments config
+          # ever lands in dist/ - build:staging never invokes
+          # scripts/privateRelay.mjs and Vite bundles no game asset files
+          # (the game fetches them at runtime from the player's own
+          # ARENA2 folder) - but assert the absence explicitly rather than
+          # relying only on that design intent. Checked by exact basename
+          # (case-insensitive - real ARENA2 installs are routinely mixed
+          # case on disk, per src/scenes/dataSource.js's own
+          # arena2DevServer comment), not a generic "ARENA2"-shaped
+          # pattern: DFO-90 review (#56876) requires rejecting a loose
+          # copy of any of the seven required files by name. This list
+          # must stay in sync with REQUIRED_ARENA2 in
+          # src/scenes/dataSource.js (which the repo's own
+          # test/tooling/da9_arena2detect.test.js already asserts matches
+          # app/lib/arena2Detect.cjs's copy of the same seven names).
+          required_arena2=(ARCH3D.BSA BLOCKS.BSA MAPS.BSA MONSTER.BSA WOODS.WLD TEXT.RSC ART_PAL.COL)
+          for name in "${required_arena2[@]}"; do
+            if find dist -type f -iname "$name" | grep -q .; then
+              echo "FAIL: a loose copy of required ARENA2 game-data file $name was found in dist/"
+              fail=1
+            fi
+          done
+
+          # Same excluded-tree check as the built image (DFO-90 review
+          # #56889), now against the actual Vite output - defense in
+          # depth, since dist/ is a build product and would not contain
+          # these raw source trees regardless.
+          for d in server server-account app; do
+            if find dist -type d -iname "$d" | grep -q .; then
+              echo "FAIL: excluded tree $d is present in the extracted dist/ output"
+              fail=1
+            fi
+          done
+          if [ "$fail" = "1" ]; then
+            exit 1
+          fi
+          echo "OK: dist/ contains exactly 2 HTML entries (landing + /play/), no private/relay output, no REQUIRED_ARENA2 game-data file present"
+
+      - name: Compute the static output's digest
+        run: |
+          find dist -type f -print0 | sort -z | xargs -0 sha256sum > dist.sha256sums
+          cat dist.sha256sums
+          aggregate=$(sha256sum dist.sha256sums | awk '{print $1}')
+          echo "dist/ aggregate digest (sha256 of the sorted per-file sha256sum list): $aggregate"
+          echo "$aggregate" > dist.digest.txt
+
+      - name: Upload static output as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-build-dist
+          path: |
+            dist/
+            dist.sha256sums
+            dist.digest.txt
+          retention-days: 14
