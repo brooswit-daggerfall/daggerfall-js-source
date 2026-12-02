@@ -13,12 +13,15 @@
 //    wire parser.
 //  - rollback is offline-only (README) - stopping this process must never fail over to any relay, upstream or
 //    otherwise.
-import { openDb } from './db.js';
-import { hostKeys, tokenMinter, verifierFor, ticketStore } from './identity.js';
+import { openDb, characterGet, characterCreate } from './db.js';
+import { hostKeys, tokenMinter, verifierFor, ticketStore, randomId, randomRecovery, hashRecovery, recoveryMatches } from './identity.js';
 import { createRoom } from './room.js';
 
 const MAX_CONNECTIONS = 32;
 const SESSION_BODY_MAX = 1024;
+const NAME_RE = /^.{1,24}$/;
+const ID_SHAPE_RE = /^p[0-9a-f]{24}$/; // identity.js randomId's own shape
+const RECOVERY_SHAPE_RE = /^[A-Za-z0-9_-]{20,64}$/;
 
 /** Builds and starts the server. Exported so a test can run it in-process on an ephemeral port; index.js also
  *  runs this itself (below) when launched directly, which is the real deploy entrypoint. */
@@ -56,16 +59,42 @@ export async function startServer({
       if (url.pathname === '/api/health') return json(200, { ok: true, players: room.size() });
 
       if (url.pathname === '/api/session' && req.method === 'POST') {
+        // The invite is ADMISSION ONLY (Jira DFO-93 comment 56938) - it says "you may play on this staging
+        // session at all," never "you may claim or resume this particular character." It is checked here and
+        // nowhere else gates character ownership.
         if (req.headers.get('x-invite-code') !== inviteCode) return json(403, { error: 'invite required' });
         let body;
         try { body = await req.json(); } catch { return json(400, { error: 'bad body' }); }
-        const s = typeof body?.s === 'string' ? body.s : null;
-        const n = typeof body?.n === 'string' ? body.n : null;
-        if (!s || !n) return json(400, { error: 'bad name' });
-        const tok = await mint({ s, n }).catch(() => null);
+        const n = typeof body?.n === 'string' && NAME_RE.test(body.n) ? body.n : null;
+        if (!n) return json(400, { error: 'bad name' });
+
+        let id, saved;
+        const resume = body?.resume;
+        if (resume !== undefined) {
+          // RESUMING AN EXISTING CHARACTER: the request body's id is never trusted on its own - it must come
+          // with the recovery secret this host handed back ONCE, when that id was first created. The invite
+          // code above cannot substitute for this; anyone can have it.
+          const resumeId = typeof resume?.id === 'string' && ID_SHAPE_RE.test(resume.id) ? resume.id : null;
+          const recovery = typeof resume?.recovery === 'string' && RECOVERY_SHAPE_RE.test(resume.recovery) ? resume.recovery : null;
+          if (!resumeId || !recovery) return json(400, { error: 'bad resume' });
+          saved = characterGet(db, resumeId);
+          if (!saved || !(await recoveryMatches(recovery, saved.recovery_hash))) return json(403, { error: 'bad recovery' });
+          id = resumeId;
+        } else {
+          // A BRAND-NEW CHARACTER: the server names it, never the request body (the actual fix for 56938 - the
+          // first revision signed whatever `s` the body sent). The recovery secret is handed back exactly
+          // once; this host keeps only its hash, and losing it means losing that character, same as any other
+          // local-only guest credential (the existing app/lib/privateHost.mjs precedent).
+          id = randomId();
+          const recovery = randomRecovery();
+          characterCreate(db, { id, name: n, recoveryHash: await hashRecovery(recovery), x: 0, y: 0, z: 0, yaw: 0, pitch: 0 });
+          saved = { recovery }; // carried through to the response below, not persisted in the clear
+        }
+
+        const tok = await mint({ s: id, n }).catch(() => null);
         if (!tok) return json(400, { error: 'mint failed' });
-        const ticket = tickets.mint({ s, n, tok });
-        return json(200, { ticket, tok });
+        const ticket = tickets.mint({ s: id, n, tok });
+        return json(200, { id, ticket, tok, ...(saved.recovery ? { recovery: saved.recovery } : {}) });
       }
 
       if (url.pathname === '/ws') {

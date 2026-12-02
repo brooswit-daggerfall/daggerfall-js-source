@@ -1,17 +1,46 @@
-// DFO-93: the staging session's own signing key, guest-token minter, and a short-lived one-time connection
-// ticket store. Security review (Jira DFO-93 comment 56932) on the first revision: character state must be
-// bound to a verified, expiring server session, not a browser-claimed id, and the shared invite must never
-// ride in a WebSocket URL. This file is the fix: `mintSession` is the one place that takes the invite code and
-// hands back BOTH a short-lived single-use `ticket` (for the /ws upgrade URL alone - worthless after one use
-// or `TICKET_TTL_S` seconds, so it is safe to be in a URL at all) and a signed, expiring `tok` (identityToken.js,
-// unchanged - the same format app/lib/privateHost.mjs's own minter uses) whose subject `room.js` requires to
-// equal the hello's `id` before it will read or write that id's SQLite row.
+// DFO-93: the staging session's own signing key, guest-token minter, connection-ticket store, and character
+// id/recovery-secret generators. `index.js`'s POST /api/session is the one place that uses all of these: the
+// invite code gates admission only (comment 56938), a NEW character's id and recovery secret are both minted
+// here rather than trusted from the request body, a RESUME must present that exact recovery secret
+// (`recoveryMatches`, constant-time), and either way the response carries a short-lived single-use `ticket`
+// (worthless in a URL after one use or `TICKET_TTL_S` seconds - comment 56932) and a signed, expiring `tok`
+// (identityToken.js, unchanged - the same format app/lib/privateHost.mjs's own minter uses) over that id,
+// which `room.js` requires, verified fresh, before it will read or write that id's SQLite row.
+import { timingSafeEqual } from 'node:crypto';
 import { mintToken, verifyToken, claimsValid, importPublicKeyB64 } from '../src/net/identityToken.js';
 import { kvGet, kvSet } from './db.js';
 
 const subtle = globalThis.crypto.subtle;
 const TOKEN_TTL_S = 300;
 export const TICKET_TTL_S = 20;
+
+/** A fresh character id, matching the shape privateServer.js's own device subject uses
+ *  (`^p[0-9a-f]{24}$`, identityToken.js's ID_RE) - SERVER-GENERATED (Jira DFO-93 comment 56938: a session must
+ *  never sign whatever id the request body names). */
+export function randomId() {
+  return 'p' + Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(12))).toString('hex');
+}
+
+/** A fresh recovery secret: the one credential that proves a later `/api/session` call resuming this id is
+ *  the same player who created it, not just anyone who knows the id (ids are public on the wire - every pose
+ *  carries one) or holds the shared invite (the invite is admission to the staging session, nothing more). */
+export function randomRecovery() {
+  return Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+}
+
+export async function hashRecovery(recovery) {
+  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(recovery));
+  return Buffer.from(digest).toString('hex');
+}
+
+/** Constant-time compare of two hex hashes of equal expected length - a recovery check must not leak timing
+ *  about how many leading bytes matched. */
+export async function recoveryMatches(recovery, hash) {
+  if (typeof recovery !== 'string' || typeof hash !== 'string') return false;
+  const got = Buffer.from(await hashRecovery(recovery), 'hex');
+  const want = Buffer.from(hash, 'hex');
+  return got.length === want.length && timingSafeEqual(got, want);
+}
 
 /** The staging host's Ed25519 pair, made once and kept in the database (kv: 'identity'). */
 export async function hostKeys(db) {
