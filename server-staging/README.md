@@ -4,19 +4,25 @@ A deliberately small slice (not the full DFO-7 Bun/SQLite migration): enough to 
 join the same session as a second player on the real client's existing wire protocol. See `brief` on DFO-93
 and the wire format comment at the top of `../src/net/wire.js`.
 
+**Revision note:** an earlier revision of this slice (PR #1 @ `e791f3e4`) was reviewed and must not be
+deployed - it kept the invite code in the `/ws` URL and let any hello inherit a disconnected character's
+saved SQLite row with no server-verified check. Both are fixed below (Jira DFO-93 comments 56931/56932);
+this file describes the fixed revision.
+
 ## What this is
 
-- `index.js` — a `Bun.serve` app exposing `/api/health`, `/api/token` and a `/ws` upgrade, all on one origin.
+- `index.js` — a `Bun.serve` app exposing `/api/health`, `/api/session` and a `/ws` upgrade, all on one
+  origin, bound to loopback by default.
+- `identity.js` — an Ed25519 keypair (kept in SQLite), a guest-token minter, and a short-lived one-time
+  connection-ticket store. Reuses `src/net/identityToken.js` unchanged.
 - `room.js` — one shared room. Reuses `src/net/wire.js`'s `parseClient` unchanged, so `hello`/`pose` frames
   from the real client parse exactly as the Cloudflare relay parses them today. Implements `hello → welcome`,
   `join`, `leave`, `pose` — the subset DFO-93 scoped in. Every other real message kind (chat, trade, guild,
   quests, ...) parses without error but this slice does not act on it; those are the queued parity gaps, not
   protocol bugs.
-- `identity.js` — an Ed25519 keypair (kept in SQLite) and a guest-token minter, the same shape as
-  `app/lib/privateHost.mjs`'s own private-server minter, reusing `src/net/identityToken.js` unchanged.
 - `db.js` — `bun:sqlite`. Two tables: `kv` (the host's signing key) and `characters` (id, name, last pose).
   A restart re-opens the same file and every character rejoins where it left off — `smoke.test.js` proves
-  this directly.
+  this directly, by actually stopping and restarting the server against the same file.
 
 ## What this is not
 
@@ -27,34 +33,67 @@ and the wire format comment at the top of `../src/net/wire.js`.
 - Not a replacement for DFO-83's held workflows — this adds no GitHub Actions and does not touch, run, or
   redeploy any of them.
 
+## Security model
+
+- **The invite code never appears in a URL.** It is a header (`x-invite-code`) on `POST /api/session` only.
+  That call returns a short-lived, single-use `ticket` (consumed on first `/ws` upgrade attempt or expired
+  after `TICKET_TTL_S` ≈ 20s, whichever comes first) — that opaque nonce is what rides the `/ws?ticket=...`
+  URL, and it is worthless after one use or 20 seconds even if it leaks into a log or a referer.
+- **SQLite ownership requires a verified, expiring session, not a browser-claimed id.** `/api/session` also
+  returns a signed `tok` (Ed25519, 300s TTL). `room.js` refuses to read or write a character's saved row
+  unless the hello's `tok` verifies fresh against this host's own key AND its subject exactly equals the
+  hello's `id` — a browser can still *choose* an `id` (as the real wire protocol always allowed), but it
+  cannot forge or outlast the signature, so a disconnected character's saved state cannot be taken over or
+  restored by a session that never held it. See `smoke.test.js`'s negative-ownership test.
+- **Exact `Origin` is required** on every request (`STAGING_ALLOWED_ORIGIN`) — `/api/session` and the `/ws`
+  upgrade both refuse a mismatch.
+- **No wildcard CORS** — `Access-Control-Allow-Origin` reflects only the one configured origin.
+- **Binds loopback-only by default** (`STAGING_HOST`, default `127.0.0.1`) — put a reverse proxy in front for
+  TLS and external exposure (Caddy example below).
+- **Explicit limits**: at most 32 concurrent connections (`MAX_CONNECTIONS`), a 1 KiB cap on the
+  `/api/session` body, and a 16 KiB cap on a raw WebSocket frame (the wire's own `MAX_FRAME_BYTES`) enforced
+  by the socket layer before a byte of it ever reaches `parseClient`.
+
 ## Launch (staging/local)
 
 ```sh
 cd server-staging
 STAGING_PORT=7790 \
+STAGING_HOST=127.0.0.1 \
 STAGING_DB_FILE=/absolute/path/to/a/disposable/staging.sqlite \
 STAGING_INVITE_CODE='pick-a-long-random-string' \
+STAGING_ALLOWED_ORIGIN='https://daggerfall-staging.brooswit.nexus' \
 bun run index.js
 ```
 
-Required env:
-- `STAGING_INVITE_CODE` — required; the server refuses to start without it (the invite-only gate). No default,
-  and none is baked in here — pick a fresh one per environment.
+Required env (the process refuses to start without either of the first two):
+- `STAGING_INVITE_CODE` — no default; pick a fresh one per environment.
+- `STAGING_ALLOWED_ORIGIN` — the exact origin the staging client is served from.
 - `STAGING_PORT` — default `7790`.
+- `STAGING_HOST` — default `127.0.0.1` (loopback-only; a reverse proxy sits in front).
 - `STAGING_DB_FILE` — default `staging.sqlite` (relative to cwd). Use an absolute path to a disposable,
   test-only file; never point this at any file with real player data.
+
+### Reverse proxy (Caddy) example
+
+```
+daggerfall-staging.brooswit.nexus {
+  reverse_proxy /api/* 127.0.0.1:7790
+  reverse_proxy /ws    127.0.0.1:7790
+  # everything else served by the static staging build
+}
+```
 
 ## Same-origin contract with DFO-92
 
 DFO-92 is isolating the client's endpoints by environment. This backend expects the staging build's `/api`
-and `/ws` to resolve, same-origin, to this process — i.e. a reverse proxy in front of this port terminates
-TLS and forwards `/api/*` and `/ws` here unchanged. This repo's backend files (`server-staging/`) are kept
-separate from DFO-92's client-side changes; nothing here edits `src/`.
+and `/ws` to resolve, same-origin, to this process via the reverse proxy above. This repo's backend files
+(`server-staging/`) are kept separate from DFO-92's client-side changes; nothing here edits `src/`.
 
 ## Health check
 
 ```sh
-curl -s http://<host>/api/health
+curl -s -H 'Origin: https://daggerfall-staging.brooswit.nexus' https://daggerfall-staging.brooswit.nexus/api/health
 # {"ok":true,"players":<n>}
 ```
 
@@ -66,14 +105,16 @@ bun test server-staging/smoke.test.js
 
 This starts the server in-process on an ephemeral port and, using real `WebSocket` clients and the real
 `hello`/`welcome`/`join`/`pose` wire frames:
-- confirms `/api/token` and `/ws` both refuse a request without the invite code;
-- mints a guest token with the invite code;
+- confirms `/api/session` and `/ws` both refuse the wrong `Origin`, a missing invite code, a missing ticket,
+  and an already-spent ticket;
 - has client A `hello`, then client B join and `hello` — A receives `join` for B, B's `welcome` lists A as a
   peer — then B poses and A receives that `pose` (the ticket's "second test browser can join ... and observe
   the other player");
-- disconnects a character after moving, reopens the server's own SQLite file, and reconnects the same
-  id+secret with no pose in its hello — confirms the room restores its last stored pose (the exit gate:
-  "restart and tested restore preserve state").
+- confirms a hello with no token, or with a different session's valid token claiming someone else's `id`, is
+  refused and never touches that id's SQLite row (negative ownership test);
+- confirms a same-id reconnect's OLD socket closing late does not evict the NEW one (self-review 56931);
+- stops the server, restarts it against the same SQLite file, and reconnects the same id — confirms the room
+  restores its last stored pose (the exit gate: "restart and tested restore preserve state").
 
 This is protocol-level evidence (two real WebSocket clients speaking the real wire format), not a rendered
 two-browser gameplay recording — the full DFO client's boot and asset pipeline were out of scope for this
@@ -83,7 +124,8 @@ deploy, per the ticket.**
 ## Rollback
 
 This is a new, self-contained directory (`server-staging/`) with no edits to any existing file, no new
-GitHub Actions, and no changes to `wrangler.toml`/the Cloudflare relay. Rollback is: stop the `bun run
-index.js` process (or the unit/container running it) and point the reverse proxy back at the existing
-Cloudflare relay; delete `server-staging/` to remove the code. The SQLite file is local to this process and
-touches nothing else.
+GitHub Actions, and no changes to `wrangler.toml`/the Cloudflare relay. Rollback is **offline-only**: stop
+the `bun run index.js` process (or the unit/container running it) and leave it stopped. Do not fail over to
+the Cloudflare relay or any other relay, upstream or otherwise — DFO-1's own rule is that when no matching
+self-hosted backend answers, the client suppresses Online/Sign-in and stays on Offline. The SQLite file is
+local to this process and touches nothing else; delete `server-staging/` to remove the code entirely.
