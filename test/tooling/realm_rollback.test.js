@@ -12,7 +12,7 @@
 //   - the bindings' literals and their R2 word for a missing key; the toml's names; the workflow by hand, dry by default.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { standService, T0 } from '../accountDb.mjs';
@@ -325,18 +325,10 @@ test('PURSE-BACK the bindings: a statement\'s binds written as literals outside 
   }
 });
 
-test('PURSE-BACK the config and the workflow: the database, the bucket and the developers\' list read off the service\'s own wrangler.toml; the workflow by hand, a dry run by default, its inputs as environment, its actor the act\'s, in the deploy\'s queue, the page written whatever the act answers (mutants: apply by default; an input spliced; the actor typed)', () => {
+test('PURSE-BACK the config: the database, the bucket and the developers\' list read off the service\'s own wrangler.toml (mutants: a config value typed instead of read)', () => {
   assert.deepEqual(CONFIG, { database: 'daggerfall-accounts', bucket: 'daggerfall-saves', developers: /^DEVELOPER_HANDLES = "([^"]*)"$/m.exec(src('server-account/wrangler.toml'))[1] });
-  const wf = src('.github/workflows/realm-rollback.yml');
-  assert.match(wf, /on:\n  workflow_dispatch:/);
-  assert.match(wf, /      apply:\n        description: [^\n]*\n        required: true\n        default: false/);
-  assert.doesNotMatch(wf, /run: [^\n]*\$\{\{ inputs\./, 'an input spliced into a run line');
-  for (const step of wf.split('\n      - ').filter((s) => /\n {8}run: \|/.test(s))) assert.doesNotMatch(step, /\$\{\{/, 'nothing spliced into a script');
-  assert.match(wf, /HANDLE: \$\{\{ inputs\.handle \}\}\n {6}CHARACTER: \$\{\{ inputs\.character \}\}\n {6}APPLY: \$\{\{ inputs\.apply \}\}/);
-  assert.match(wf, /if \[ "\$APPLY" = "true" \]; then flags="--apply"; fi/);
-  assert.match(wf, /node \.\.\/tools\/realmRollback\.mjs --handle "\$HANDLE" --character "\$CHARACTER" --by "\$GITHUB_ACTOR" --run "\$GITHUB_RUN_ID" --summary "\$RUNNER_TEMP\/summary\.md" \$flags \|\| status=\$\?/);
-  assert.match(wf, /if \[ -s "\$RUNNER_TEMP\/summary\.md" \]; then cat "\$RUNNER_TEMP\/summary\.md" >> "\$GITHUB_STEP_SUMMARY"; fi\n {10}exit \$status/);
-  assert.match(wf, /- name: Roll the character back\n {8}working-directory: server-account/);
-  assert.match(wf, /group: account-deploy\n {2}cancel-in-progress: false/);
-  assert.match(wf, /permissions:\n {2}contents: read/);
+});
+
+test('PURSE-BACK the workflow: DFO-94 retired the hand-run realm-rollback.yml (one of the 17 inherited operational workflows) along with its dry-run/apply steps - nothing now runs tools/realmRollback.mjs by hand, so assert it stays retired rather than asserting its old steps, which no longer exist to read (mutants: a realm-rollback workflow reappearing)', () => {
+  assert.ok(!existsSync(new URL('../../.github/workflows/realm-rollback.yml', import.meta.url)), 'realm-rollback.yml retired (DFO-94): not reintroduced');
 });

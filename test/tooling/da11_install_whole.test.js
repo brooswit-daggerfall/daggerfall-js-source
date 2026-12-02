@@ -22,7 +22,7 @@
 // green against the packaged build).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { DESKTOP_STAGED } from '../../scripts/desktopRelease.mjs';
 
 const rd = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
@@ -35,7 +35,9 @@ test('DA11 the built site is packed into app.asar, never shipped beside it as lo
   assert.deepEqual(b.files.filter((f) => typeof f === 'object'), [], 'no file set read from outside app/');
   assert.ok(b.files.includes('launcher/**') && b.files.includes('dist/**'), 'dist/ rides the app\'s own files - into the archive');
   assert.deepEqual(DESKTOP_STAGED.map((s) => [s.from, s.to]), [['src/ui/menu/menuPad.js', 'app/launcher/menuPad.js'], ['src/assets/branding/dfo-online.png', 'app/launcher/dfo-online.png'], ['dist', 'app/dist']]);
-  assert.match(rd('.github/workflows/release-desktop.yml'), /run: node scripts\/desktopRelease\.mjs stage\n\n\s+- name: Build installers\n\s+run: npx electron-builder --publish never/, 'staged right before the build');
+  // DFO-94 retired release-desktop.yml (one of the 17 inherited operational workflows) along with the "stage right
+  // before the build" step this pin used to read there; only its absence is asserted here.
+  assert.ok(!existsSync(new URL('../../.github/workflows/release-desktop.yml', import.meta.url)), 'release-desktop.yml retired (DFO-94): not reintroduced');
   assert.match(JSON.parse(rd('app/package.json')).scripts.predist, /&& node scripts\/desktopRelease\.mjs stage$/, 'and before a local one');
   assert.equal(JSON.parse(rd('app/package.json')).scripts.postdist, 'cd .. && node scripts/desktopRelease.mjs unstage', 'and taken out after it, so no second copy stays in the tree');
   assert.notEqual(b.asar, false, 'the archive is what makes it one file');

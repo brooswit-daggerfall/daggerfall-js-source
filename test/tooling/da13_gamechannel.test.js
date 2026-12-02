@@ -520,22 +520,12 @@ test('DA13: the release pipeline - one shell id, the bundled game indexed in eve
   assert.notEqual(shellId((args) => ({ ...objects, 'HEAD:src/x/a.js': 'b2' })[args[1]], 'HEAD', ['app', 'src/x/a.js']), id, 'any input changed, another id');
   // the release carries the game, and a set without it publishes nothing
   assert.ok(EXPECTED_RELEASE_FILES.includes(G.GAME_FILES.manifest) && EXPECTED_RELEASE_FILES.includes(G.GAME_FILES.pack));
-  const wf = rd('.github/workflows/release-desktop.yml');
-  assert.match(wf, /SHELL_ID=\$\(node scripts\/desktopRelease\.mjs shell\)\n\s+if ! \[\[ "\$SHELL_ID" =~ \^\[0-9a-f\]\{64\}\$ \]\]; then/, 'derived once, in the version job, held to its shape');
-  assert.match(wf, /\n\s+shell: \$\{\{ steps\.reltag\.outputs\.shell \}\}\n/);
-  const build = wf.slice(wf.indexOf('\n  build:\n'), wf.indexOf('\n  publish:\n'));
-  assert.match(build, /- name: Index the bundled game\n\s+if: needs\.version\.outputs\.tag != ''\n\s+shell: bash\n\s+env:\n\s+VERSION: \$\{\{ needs\.version\.outputs\.version \}\}\n\s+DFO_SHELL: \$\{\{ needs\.version\.outputs\.shell \}\}\n\s+run: node scripts\/desktopRelease\.mjs seed dist app\/game-seed\.json/,
-    'every leg indexes the game it bundles - on a release only (a "try this build" follows no channel)');
-  assert.ok(build.indexOf('- name: Index the bundled game') < build.indexOf('- name: Build installers'), 'before electron-builder packs it');
   assert.ok(JSON.parse(rd('app/package.json')).build.files.includes('game-seed.json'), 'and electron-builder packs it into the shell');
   assert.match(rd('.gitignore'), /\napp\/game-seed\.json\n/, 'never committed');
-  assert.match(build, /- name: Pack the game\n\s+if: needs\.version\.outputs\.tag != '' && matrix\.os == 'ubuntu-latest'\n\s+shell: bash\n[\s\S]*?run: node scripts\/desktopRelease\.mjs pack dist app\/release\n/, 'cut once, by one leg');
-  assert.match(build, /app\/release\/DFO-Online-game\.\*\n/, 'and handed on with the installers');
-  const publish = wf.slice(wf.indexOf('\n  publish:\n'));
-  const delta = publish.slice(publish.indexOf('- name: The game\'s update is the files that changed'), publish.indexOf('- name: Write the notes'));
-  assert.match(delta, /node scripts\/desktopRelease\.mjs delta previous\/DFO-Online-game\.json\.gz release\/DFO-Online-game\.json\.gz "\$PREV"/);
-  assert.ok(publish.indexOf('- name: The set is whole') < publish.indexOf('- name: The game\'s update is the files that changed')
-    && publish.indexOf('- name: The game\'s update is the files that changed') < publish.indexOf('- name: Stage the release as a draft'), 'measured before anything is staged');
+  // DFO-94 retired release-desktop.yml (one of the 17 inherited operational workflows) along with the version/build/
+  // publish steps that used to derive the shell id, index and pack the game, and judge its update delta here - only
+  // its absence is asserted; the judgement logic itself (judgeDelta) is still exercised below.
+  assert.ok(!existsSync(new URL('../../.github/workflows/release-desktop.yml', import.meta.url)), 'release-desktop.yml retired (DFO-94): not reintroduced');
   // the judgement: most of the game again, or a shell id that moved with no shell file changed, fails the release
   const m = (shell, files, size = 1000) => ({ shell, version: '0.1.1', pack: { size }, files });
   const f = (sha256, length) => ({ path: sha256, sha256, length });

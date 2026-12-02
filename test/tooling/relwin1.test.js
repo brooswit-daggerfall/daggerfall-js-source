@@ -16,7 +16,7 @@
 // player choose the directory, and the release attaches every exe.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 
 const rd = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const app = JSON.parse(rd('app/package.json'));
@@ -45,12 +45,10 @@ test('REL2 the NSIS installer is the assisted kind and lets the player choose th
   assert.equal(b.nsis.perMachine, false, 'per-user: no elevation, and the saves folder is the user\'s');
 });
 
-test('REL2 the release attaches every exe the Windows leg wrote, and the update check still reads the TAG, never an asset name', () => {
-  const wf = rd('.github/workflows/release-desktop.yml');
-  assert.match(wf, /app\/release\/\*\.exe/, 'both Windows artifacts ride the same glob');
-  assert.doesNotMatch(wf, /-setup\.exe|-portable\.exe/, 'the workflow names no single exe');
+test('REL2 the update check still reads the TAG, never an asset name; DFO-94 retired release-desktop.yml (one of the 17 inherited operational workflows) along with the glob that used to attach every Windows exe, so only its absence is asserted (mutants: a release-desktop workflow reappearing)', () => {
   const main = rd('app/main.cjs');
   assert.doesNotMatch(main, /win-x64\.exe|-setup\.exe|-portable\.exe/, 'the shell never names a download file');
+  assert.ok(!existsSync(new URL('../../.github/workflows/release-desktop.yml', import.meta.url)), 'release-desktop.yml retired (DFO-94): not reintroduced');
 });
 
 test('REL2 the landing page tells a Windows player which file is which', () => {

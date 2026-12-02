@@ -4,7 +4,7 @@
 // 500), one at a pull request's 25. Every seed is swept by exactly one part.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { sweepPart, sweepPartOf, sweepSeeds, main, SWEEP_GOLDEN } from '../../tools/egSpanSolve.mjs';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
@@ -54,9 +54,11 @@ test('SWEEP-FAST THE WORKFLOW: the sweep\'s matrix takes a part of each band - s
   assert.deepEqual(list, Array.from({ length: k }, (_, i) => i + 1), 'every part of the parts');
   const at = Number(part[1]);
   assert.ok(25 <= at && at < 500, `a pull request's 25 one job, the 500 in parts (threshold ${at})`);
-  const v = read('.github/workflows/verify.yml'), r = read('.github/workflows/relay-deploy.yml');
+  const v = read('.github/workflows/verify.yml');
   assert.match(v, /\n {6}sweep:\n {8}description: [^\n]+\n {8}type: number\n {8}default: 25\n/);
-  assert.match(r, /\n {6}sweep: 500\n/);
+  // DFO-94 retired relay-deploy.yml (one of the 17 inherited operational workflows) - no caller now asks for 500
+  // seeds before a deploy, so only its absence is asserted (see eg6a_sweep.test.js for the fuller receipt).
+  assert.ok(!existsSync(new URL('../../.github/workflows/relay-deploy.yml', import.meta.url)), 'relay-deploy.yml retired (DFO-94): not reintroduced');
   const runs = w.match(/run: node tools\/egSpanSolve\.mjs --sweep [^\n]*\n/g) ?? [];
   assert.equal(runs.length, 2, 'the courses and the law 9 walk');
   for (const l of runs) assert.match(l, / --part \$\{\{ matrix\.part \}\}\/\$\{\{ matrix\.parts \}\}\n$/, l);
