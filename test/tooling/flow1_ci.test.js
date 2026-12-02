@@ -51,7 +51,7 @@ test('FLOW1 the split: every file in exactly one shard, whatever the count; the 
   assert.ok(Object.keys(readTimes()).length > 1000, 'the times are recorded (npm run test:times)');
 });
 
-test('FLOW1 the workflows: verify.yml is the one check - lint and the types, every shard of the suite, the build; the PR\'s `check` passes only when all of it did (a skipped required check would pass, so it runs always and reads the result); DFO-94 retired the inherited deploy.yml/release-desktop.yml gates and nothing in the tree replaces their publish path, so no commit here is pinned or published by this repo\'s own workflows (mutants: a shard left out of the matrix; the aggregate skipped on failure; a deploy/release-desktop workflow reappearing)', () => {
+test('FLOW1 the workflows: verify.yml is the one check - lint and the types, every shard of the suite, the build; the PR\'s `check` passes only when all of it did (a skipped required check would pass, so it runs always and reads the result); DFO-94 retired the inherited deploy.yml/release-desktop.yml gates and DFO-100 retired intro-quality.yml, and nothing in the tree replaces their publish path, so no commit here is pinned or published by this repo\'s own workflows (mutants: a shard left out of the matrix; the aggregate skipped on failure; a retired workflow reappearing)', () => {
   const v = read('.github/workflows/verify.yml');
   assert.match(v, /on:\n {2}workflow_call:/);
   const matrix = /shard: \[([\d, ]+)\]/.exec(v);
@@ -68,16 +68,12 @@ test('FLOW1 the workflows: verify.yml is the one check - lint and the types, eve
   assert.match(c, /\n {2}check:\n {4}if: \$\{\{ always\(\) \}\}\n {4}needs: \[verify\]/);
   assert.match(c, /if \[ "\$\{\{ needs\.verify\.result \}\}" != "success" \]; then[\s\S]*?exit 1/);
   // DFO-94 (2026-12-02): deploy.yml and release-desktop.yml were among the 17 inherited operational workflows removed
-  // from .github/workflows/ - no replacement publish/release gate lives in this repo now; assert they stay retired
-  // rather than asserting their old structure, which no longer exists to read.
-  for (const legacy of ['deploy.yml', 'release-desktop.yml']) {
-    assert.ok(!existsSync(join(ROOT, '.github', 'workflows', legacy)), `${legacy} retired (DFO-94): not reintroduced`);
+  // from .github/workflows/ - no replacement publish/release gate lives in this repo now; DFO-100 (2026-12-02) then
+  // retired intro-quality.yml, the last remaining inherited workflow with an automatic trigger - assert all three
+  // stay retired rather than asserting their old structure, which no longer exists to read.
+  for (const legacy of ['deploy.yml', 'release-desktop.yml', 'intro-quality.yml']) {
+    assert.ok(!existsSync(join(ROOT, '.github', 'workflows', legacy)), `${legacy} retired: not reintroduced`);
   }
-  // INTRO3 (2026-10-23, the owner): the intro's workflow runs the intro's own tests before its probes - the serial check
-  // had outgrown its 25 minutes and cancelled every run before a probe ran; verify.yml is the whole gate
-  const iq = read('.github/workflows/intro-quality.yml');
-  assert.doesNotMatch(iq, /run: npm run check/, 'never the serial check in the intro\'s workflow');
-  assert.match(iq, /run: node --test test\/ui\/intro\.test\.js test\/ui\/intro4_film\.test\.js test\/systems\/intro3_score\.test\.js\n/);   // INTRO4: and the film's own
   // the local check is the whole check still, and the loop's scripts are there
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.scripts.test, 'node tools/testShards.mjs 1/1', 'FAST-SUITE: the whole suite is one shard of one - every file, longest first, every core (runTests)');
