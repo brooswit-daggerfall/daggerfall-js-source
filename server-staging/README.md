@@ -60,9 +60,13 @@ request body name its own character id, so the shared invite alone could mint a 
 - **No wildcard CORS** — `Access-Control-Allow-Origin` reflects only the one configured origin.
 - **Binds loopback-only by default** (`STAGING_HOST`, default `127.0.0.1`) — put a reverse proxy in front for
   TLS and external exposure (Caddy example below).
-- **Explicit limits**: at most 32 concurrent connections (`MAX_CONNECTIONS`), a 1 KiB cap on the
-  `/api/session` body, and a 16 KiB cap on a raw WebSocket frame (the wire's own `MAX_FRAME_BYTES`) enforced
-  by the socket layer before a byte of it ever reaches `parseClient`.
+- **Explicit limits**: at most 32 concurrently open sockets, a 1 KiB cap on the `/api/session` body, and a
+  16 KiB cap on a raw WebSocket frame (the wire's own `MAX_FRAME_BYTES`) enforced by the socket layer before
+  a byte of it ever reaches `parseClient`. The connection cap counts every accepted `/ws` upgrade, not only
+  ones that went on to say `hello` — an earlier revision counted `room.size()` (hello'd characters only), so
+  a socket that opened and said nothing never counted against it (Wroosbit review, Jira comment 56963).
+  `/api/health`'s `connections` field reports the real open-socket count; `players` is still hello'd
+  characters only.
 
 ## Launch (staging/local)
 

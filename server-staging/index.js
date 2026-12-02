@@ -17,20 +17,23 @@ import { openDb, characterGet, characterCreate } from './db.js';
 import { hostKeys, tokenMinter, verifierFor, ticketStore, randomId, randomRecovery, hashRecovery, recoveryMatches } from './identity.js';
 import { createRoom } from './room.js';
 
-const MAX_CONNECTIONS = 32;
+const DEFAULT_MAX_CONNECTIONS = 32;
 const SESSION_BODY_MAX = 1024;
 const NAME_RE = /^.{1,24}$/;
 const ID_SHAPE_RE = /^p[0-9a-f]{24}$/; // identity.js randomId's own shape
 const RECOVERY_SHAPE_RE = /^[A-Za-z0-9_-]{20,64}$/;
 
 /** Builds and starts the server. Exported so a test can run it in-process on an ephemeral port; index.js also
- *  runs this itself (below) when launched directly, which is the real deploy entrypoint. */
+ *  runs this itself (below) when launched directly, which is the real deploy entrypoint. `maxConnections` is
+ *  overridable only so the test can exercise the cap without opening 32+ real sockets - the real deploy
+ *  always uses the default. */
 export async function startServer({
   port = Number(process.env.STAGING_PORT ?? 7790),
   hostname = process.env.STAGING_HOST ?? '127.0.0.1',
   dbFile = process.env.STAGING_DB_FILE ?? 'staging.sqlite',
   inviteCode = process.env.STAGING_INVITE_CODE,
   allowedOrigin = process.env.STAGING_ALLOWED_ORIGIN,
+  maxConnections = DEFAULT_MAX_CONNECTIONS,
 } = {}) {
   if (!inviteCode) throw new Error('STAGING_INVITE_CODE is required (invite-only gate) - set it before starting');
   if (!allowedOrigin) throw new Error('STAGING_ALLOWED_ORIGIN is required (exact Origin check) - set it before starting');
@@ -41,6 +44,14 @@ export async function startServer({
   const verify = verifierFor(publicKey);
   const tickets = ticketStore();
   const room = createRoom({ db, verify });
+
+  // CONNECTION CAP (Wroosbit review 56963): room.size() only counts sockets that completed `hello`, so a
+  // socket opened and left silent never counted against MAX_CONNECTIONS - exact-head repro opened 40 such
+  // sockets while health reported 0 players. `openConnections` counts every accepted upgrade regardless of
+  // hello, incremented synchronously right after `srv.upgrade` succeeds (no `await` between the check below
+  // and the increment, so concurrent /ws requests cannot both pass the check for the same slot) and
+  // decremented in the websocket `close` handler, which Bun calls for every socket it opened.
+  let openConnections = 0;
 
   const cors = { 'Access-Control-Allow-Origin': allowedOrigin, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, x-invite-code', Vary: 'Origin' };
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...cors } });
@@ -56,7 +67,7 @@ export async function startServer({
       if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
       if (!sameOrigin(req)) return json(403, { error: 'origin refused' });
 
-      if (url.pathname === '/api/health') return json(200, { ok: true, players: room.size() });
+      if (url.pathname === '/api/health') return json(200, { ok: true, players: room.size(), connections: openConnections });
 
       if (url.pathname === '/api/session' && req.method === 'POST') {
         // The invite is ADMISSION ONLY (Jira DFO-93 comment 56938) - it says "you may play on this staging
@@ -98,11 +109,14 @@ export async function startServer({
       }
 
       if (url.pathname === '/ws') {
-        if (room.size() >= MAX_CONNECTIONS) return json(503, { error: 'full' });
+        // Check-then-increment with no `await` between them: two concurrent /ws requests run this fetch
+        // handler interleaved at `await` points only, so this synchronous span cannot both observe the same
+        // under-cap count and both proceed into the cap.
+        if (openConnections >= maxConnections) return json(503, { error: 'full' });
         const ticket = url.searchParams.get('ticket');
         const claim = ticket ? tickets.take(ticket) : null;
         if (!claim) return json(403, { error: 'bad or expired ticket' });
-        if (srv.upgrade(req)) return undefined;
+        if (srv.upgrade(req)) { openConnections += 1; return undefined; }
         return json(400, { error: 'expected websocket' });
       }
 
@@ -112,7 +126,7 @@ export async function startServer({
       maxPayloadLength: 16 * 1024, // the wire's own MAX_FRAME_BYTES (src/net/wire.js) - refused before parseClient runs at all
       open(ws) { ws.data = room.attach(ws); },
       message(ws, raw) { ws.data?.message(raw); },
-      close(ws) { ws.data?.close(); },
+      close(ws) { ws.data?.close(); openConnections -= 1; },
     },
   });
 

@@ -222,3 +222,33 @@ test('a real restart (server stopped and started again against the same SQLite f
   const { characterGet } = await import('./db.js');
   expect(characterGet(handle.db, sess1.id)).toMatchObject({ x: 99, z: 88 });
 });
+
+test('the connection cap counts every open socket, not just ones that said hello (Wroosbit review 56963)', async () => {
+  // A dedicated tiny-cap server, isolated from the shared `handle` above, so this test stays fast and exact
+  // rather than opening 32 real sockets.
+  const capDb = `/tmp/dfo93-smoke-cap-${Date.now()}.sqlite`;
+  const capHandle = await startServer({ port: 0, dbFile: capDb, inviteCode: CODE, allowedOrigin: ORIGIN, maxConnections: 2 });
+  const capBase = `http://127.0.0.1:${capHandle.server.port}`;
+  try {
+    const sessionAt = (n) => fetch(`${capBase}/api/session`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-invite-code': CODE, Origin: ORIGIN }, body: JSON.stringify({ n }),
+    }).then((r) => r.json());
+    const wsAt = (ticket) => new WebSocket(`ws://127.0.0.1:${capHandle.server.port}/ws?ticket=${ticket}`, { headers: { Origin: ORIGIN } });
+
+    const first = wsAt((await sessionAt('A')).ticket);
+    await new Promise((resolve) => first.addEventListener('open', resolve));
+    const second = wsAt((await sessionAt('B')).ticket);
+    await new Promise((resolve) => second.addEventListener('open', resolve));
+    // Both open sockets above never sent `hello` - room.size() is 0 here, but the cap must already count them.
+    const health = await fetch(`${capBase}/api/health`, { headers: { Origin: ORIGIN } }).then((r) => r.json());
+    expect(health).toMatchObject({ players: 0, connections: 2 });
+
+    const thirdSess = await sessionAt('C');
+    const third = wsAt(thirdSess.ticket);
+    await new Promise((resolve) => third.addEventListener('close', resolve)); // refused: cap already at 2
+    first.close(); second.close();
+  } finally {
+    capHandle.stop();
+    for (const suffix of ['', '-wal', '-shm']) { try { unlinkSync(capDb + suffix); } catch { /* not present */ } }
+  }
+});
